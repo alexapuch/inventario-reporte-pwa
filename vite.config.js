@@ -85,7 +85,7 @@ export default defineConfig({
     proxy: {
       '/identitytoolkit.googleapis.com': { target: 'http://127.0.0.1:9099', changeOrigin: true },
       '/securetoken.googleapis.com': { target: 'http://127.0.0.1:9099', changeOrigin: true },
-      '/emulator/action': { target: 'http://127.0.0.1:9099', changeOrigin: true },
+      '/emulator': { target: 'http://127.0.0.1:9099', changeOrigin: true },
       '/google.firestore.v1.Firestore': { target: 'http://127.0.0.1:8080', changeOrigin: true, ws: true },
       '/v1/projects': { target: 'http://127.0.0.1:8080', changeOrigin: true },
       '/v0/b': { target: 'http://127.0.0.1:9199', changeOrigin: true },
