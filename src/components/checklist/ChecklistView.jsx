@@ -4,7 +4,8 @@ import { exportToCSV } from '../../lib/exportUtils';
 import { ChecklistRow } from './ChecklistRow';
 import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
-import { ArrowLeft, Plus, Check, Trash2, Search, Filter, Grid, Download, FileText, Loader2, Users, DollarSign, Router, CreditCard, Monitor, Map, Warehouse, Cloud, FileSpreadsheet, CheckCircle2, Share2, PenTool } from 'lucide-react';
+import { ArrowLeft, Plus, Check, Trash2, Search, Filter, Grid, Download, FileText, Loader2, Users, DollarSign, Router, CreditCard, Monitor, Map, Warehouse, Cloud, FileSpreadsheet, CheckCircle2, Share2, PenTool, Camera } from 'lucide-react';
+import { ContinuousCameraModal } from '../camera/ContinuousCameraModal';
 import { generateClientSidePDF, uploadPDFToStorage } from '../../lib/pdfGenerator';
 import { cn } from '../../lib/utils';
 import { getPendingUploads, removePendingUpload } from '../../lib/offlineStorage';
@@ -86,6 +87,7 @@ const ZoneSizeIndicator = ({ urls }) => {
 export function ChecklistView({ company, onUpdateCompany, onViewReport, onViewSummary, onViewGroupedSummary, onViewVisualSummary, onViewSketch }) {
     const [selectedZone, setSelectedZone] = useState(null);
     const [isAddItemModalOpen, setIsAddItemModalOpen] = useState(false);
+    const [isSmartCameraOpen, setIsSmartCameraOpen] = useState(false);
     const [searchZone, setSearchZone] = useState('');
 
     // Offline Sync State
@@ -818,6 +820,9 @@ export function ChecklistView({ company, onUpdateCompany, onViewReport, onViewSu
                             <><Check size={20} className="mr-2" /> MARCAR FINALIZADO</>
                         )}
                     </Button>
+                    <Button onClick={() => setIsSmartCameraOpen(true)} className="bg-indigo-600 text-white px-5 py-2.5 rounded-xl font-bold shadow-lg hover:bg-indigo-700 hover:shadow-xl transition-all flex items-center justify-center gap-2 w-full sm:w-auto">
+                        <Camera size={20} className="mr-1" /> CÁMARA CONTINUA
+                    </Button>
                     <Button onClick={handleOpenAddModal} className="bg-primary text-white px-5 py-2.5 rounded-xl font-bold shadow-lg hover:bg-blue-700 hover:shadow-xl transition-all flex items-center justify-center gap-2 w-full sm:w-auto">
                         <Plus size={20} className="mr-2" /> AGREGAR ELEMENTO
                     </Button>
@@ -842,6 +847,14 @@ export function ChecklistView({ company, onUpdateCompany, onViewReport, onViewSu
                     </div>
                 )}
             </div>
+
+            <ContinuousCameraModal
+                isOpen={isSmartCameraOpen}
+                onClose={() => setIsSmartCameraOpen(false)}
+                company={company}
+                zoneName={selectedZone}
+                onUpdateCompany={onUpdateCompany}
+            />
 
             {/* Reuse existing Modal logic but styled? The Modal component uses standard classes so it should be fine if Modal.jsx is clean. */}
             <Modal
