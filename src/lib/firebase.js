@@ -1,6 +1,6 @@
 import { initializeApp } from 'firebase/app';
 import { getAuth, connectAuthEmulator } from 'firebase/auth';
-import { getFirestore, connectFirestoreEmulator } from 'firebase/firestore';
+import { getFirestore, initializeFirestore, connectFirestoreEmulator } from 'firebase/firestore';
 import { getStorage, connectStorageEmulator } from 'firebase/storage';
 import { getFunctions, connectFunctionsEmulator } from 'firebase/functions';
 
@@ -59,17 +59,35 @@ if (APP_ENV === 'emulator') {
 
 export const FIREBASE_PROJECT_ID = firebaseConfig.projectId;
 
+const isRemoteHttpsProxy =
+    APP_ENV === 'emulator' &&
+    typeof window !== 'undefined' &&
+    window.location.protocol === 'https:';
+
 const app = initializeApp(firebaseConfig);
 export const auth = getAuth(app);
-export const db = getFirestore(app);
+export const db = isRemoteHttpsProxy
+    ? initializeFirestore(app, {
+          host: `${window.location.hostname}:443`,
+          ssl: true
+      })
+    : getFirestore(app);
 export const storage = getStorage(app);
 export const functions = getFunctions(app);
 
 if (APP_ENV === 'emulator') {
-    connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
-    connectFirestoreEmulator(db, '127.0.0.1', 8080);
-    connectStorageEmulator(storage, '127.0.0.1', 9199);
-    connectFunctionsEmulator(functions, '127.0.0.1', 5001);
+    if (isRemoteHttpsProxy) {
+        connectAuthEmulator(auth, window.location.origin, { disableWarnings: true });
+        connectStorageEmulator(storage, window.location.hostname, 443);
+        storage._protocol = 'https';
+        connectFunctionsEmulator(functions, window.location.hostname, 443);
+        functions.emulatorOrigin = window.location.origin;
+    } else {
+        connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
+        connectFirestoreEmulator(db, '127.0.0.1', 8080);
+        connectStorageEmulator(storage, '127.0.0.1', 9199);
+        connectFunctionsEmulator(functions, '127.0.0.1', 5001);
+    }
 }
 
 /**
@@ -79,6 +97,29 @@ if (APP_ENV === 'emulator') {
 export async function verifyEmulatorsAvailable() {
     if (APP_ENV !== 'emulator') {
         return { ok: true };
+    }
+
+    if (typeof window !== 'undefined' && window.location.protocol === 'https:') {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 3000);
+        try {
+            const res = await fetch('/__emu-health', { signal: controller.signal });
+            clearTimeout(timer);
+            const data = await res.json();
+            if (!res.ok || !data.ok) {
+                return {
+                    ok: false,
+                    error: data.error || 'Emuladores de Firebase no disponibles en la PC.'
+                };
+            }
+            return { ok: true };
+        } catch {
+            clearTimeout(timer);
+            return {
+                ok: false,
+                error: 'No se pudo verificar el estado de los emuladores desde el proxy HTTPS.'
+            };
+        }
     }
 
     const endpoints = [
