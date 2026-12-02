@@ -5,7 +5,10 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:staging": "vite --mode staging",
     "build": "vite build",
+    "build:staging": "vite build --mode staging",
+    "emulators": "firebase emulators:start --project demo-proteccioncivil-local",
     "lint": "eslint .",
     "preview": "vite preview"
   },

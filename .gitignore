@@ -30,12 +30,24 @@ firebase-debug.log*
 firestore-debug.log*
 ui-debug.log*
 
-# Env
+# Env & Credentials
 .env
-.env.local
-.env.development.local
-.env.test.local
-.env.production.local
+.env.*
+!.env.example
+*.local
+functions/.env
+functions/.env.*
+*serviceAccount*.json
+*credentials*.json
+*.pem
+*.key
+
+# Backups & Emulator Data
+*.zip
+*.bak
+backups/
+emulator-data/
+firebase-export-*
 
 # OS
 Thumbs.db

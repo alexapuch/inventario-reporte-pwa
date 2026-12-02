@@ -1,6 +1,8 @@
-import { useState } from 'react';
-import { Plus, ArrowLeft, LogOut, User, Grid, Folder, Check } from 'lucide-react';
+import { useState, useEffect } from 'react';
+import { Plus, ArrowLeft, LogOut, User, Grid, Folder, Check, AlertTriangle } from 'lucide-react';
 import { useAuth, AuthProvider } from './contexts/AuthContext';
+import { verifyEmulatorsAvailable, APP_ENV, FIREBASE_PROJECT_ID } from './lib/firebase';
+import { EnvironmentBanner } from './components/ui/EnvironmentBanner';
 import { useFirestore } from './hooks/useFirestore';
 import { LoginView } from './components/auth/LoginView';
 import { Button } from './components/ui/Button';
@@ -464,8 +466,60 @@ function AuthenticatedApp() {
 }
 
 function App() {
+  const [emulatorState, setEmulatorState] = useState({
+    checking: APP_ENV === 'emulator',
+    ok: APP_ENV !== 'emulator',
+    error: ''
+  });
+
+  useEffect(() => {
+    if (APP_ENV !== 'emulator') return;
+    let mounted = true;
+    verifyEmulatorsAvailable().then((res) => {
+      if (!mounted) return;
+      setEmulatorState({ checking: false, ok: res.ok, error: res.error || '' });
+    });
+    return () => { mounted = false; };
+  }, []);
+
+  if (emulatorState.checking) {
+    return (
+      <div className="flex flex-col items-center justify-center min-h-screen bg-slate-50 text-slate-700 p-6">
+        <EnvironmentBanner />
+        <p className="mt-6 text-sm font-medium">Verificando Firebase Emulator Suite ({FIREBASE_PROJECT_ID})...</p>
+      </div>
+    );
+  }
+
+  if (!emulatorState.ok) {
+    return (
+      <div className="flex flex-col items-center justify-center min-h-screen bg-slate-50 text-slate-900 p-6">
+        <div className="max-w-lg w-full bg-white border border-red-200 rounded-2xl shadow-lg p-6 space-y-4">
+          <div className="flex items-center gap-3 text-red-600">
+            <AlertTriangle size={28} />
+            <h1 className="text-lg font-bold">Emuladores de Firebase no disponibles</h1>
+          </div>
+          <p className="text-sm text-slate-600">{emulatorState.error}</p>
+          <div className="bg-slate-900 text-slate-100 rounded-lg p-3 text-xs font-mono">
+            npm run emulators
+          </div>
+          <p className="text-xs text-slate-500">
+            Por seguridad, el entorno de desarrollo bloquea cualquier conexión automática a producción (<code>proteccioncivil-system</code>).
+          </p>
+          <button
+            onClick={() => window.location.reload()}
+            className="w-full py-2.5 bg-red-600 hover:bg-red-700 text-white font-semibold rounded-lg text-sm transition-colors"
+          >
+            Reintentar conexión
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <AuthProvider>
+      <EnvironmentBanner />
       <AuthWrapper />
     </AuthProvider>
   );
