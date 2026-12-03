@@ -33,6 +33,7 @@ export function ContinuousCameraModal({ isOpen, onClose, company, zoneName, onUp
     const canvasRef = useRef(null);
     const streamRef = useRef(null);
     const fileInputRef = useRef(null);
+    const captureSeqRef = useRef(0);
 
     const [cameraError, setCameraError] = useState('');
     const [cameraReady, setCameraReady] = useState(false);
@@ -68,19 +69,29 @@ export function ContinuousCameraModal({ isOpen, onClose, company, zoneName, onUp
         };
     }, []);
 
+    const sortNewestFirst = useCallback((list) => {
+        return [...list].sort((a, b) => {
+            if (b.createdAt !== a.createdAt) return b.createdAt - a.createdAt;
+            return (b.seq || 0) - (a.seq || 0);
+        });
+    }, []);
+
     // Cargar capturas pendientes de IndexedDB al abrir
     useEffect(() => {
         if (!isOpen || !company?.id || !zoneName) return;
         let mounted = true;
         getCameraCaptures(company.id, zoneName)
             .then((saved) => {
-                if (mounted) setCaptures(saved);
+                if (!mounted) return;
+                const maxSeq = saved.reduce((max, item) => Math.max(max, item.seq || 0), 0);
+                captureSeqRef.current = maxSeq;
+                setCaptures(sortNewestFirst(saved));
             })
             .catch((err) => console.error('[ContinuousCameraModal] Error cargando IDB:', err));
         return () => {
             mounted = false;
         };
-    }, [isOpen, company?.id, zoneName]);
+    }, [isOpen, company?.id, zoneName, sortNewestFirst]);
 
     // Iniciar / detener cámara trasera (compatible iOS Safari)
     const stopStream = useCallback(() => {
@@ -179,6 +190,11 @@ export function ContinuousCameraModal({ isOpen, onClose, company, zoneName, onUp
         const ctx = canvas.getContext('2d');
         ctx.drawImage(video, 0, 0, w, h);
 
+        // Asignar timestamp y secuencia de forma síncrona al disparar para evitar desorden entre capturas rápidas
+        const capturedAt = Date.now();
+        const captureSeq = ++captureSeqRef.current;
+        const captureId = crypto.randomUUID();
+
         // Feedback visual discreto e inmediato
         setCaptureFeedback(true);
         setTimeout(() => setCaptureFeedback(false), 450);
@@ -191,17 +207,18 @@ export function ContinuousCameraModal({ isOpen, onClose, company, zoneName, onUp
                 if (!blob) return;
                 const dataUrl = await blobToDataUrl(blob);
                 const record = {
-                    captureId: crypto.randomUUID(),
+                    captureId,
                     companyId: company.id,
                     zoneName,
-                    createdAt: Date.now(),
+                    createdAt: capturedAt,
+                    seq: captureSeq,
                     dataUrl,
                     status: 'pending_review',
                     uploadedUrl: null,
                     detections: [createEmptyDetection()]
                 };
                 await saveCameraCapture(record);
-                setCaptures((prev) => [...prev, record]);
+                setCaptures((prev) => sortNewestFirst([...prev, record]));
             },
             'image/jpeg',
             0.92
@@ -215,19 +232,22 @@ export function ContinuousCameraModal({ isOpen, onClose, company, zoneName, onUp
         if (files.length === 0) return;
 
         for (const file of files) {
+            const capturedAt = Date.now();
+            const captureSeq = ++captureSeqRef.current;
             const dataUrl = await blobToDataUrl(file);
             const record = {
                 captureId: crypto.randomUUID(),
                 companyId: company.id,
                 zoneName,
-                createdAt: Date.now(),
+                createdAt: capturedAt,
+                seq: captureSeq,
                 dataUrl,
                 status: 'pending_review',
                 uploadedUrl: null,
                 detections: [createEmptyDetection()]
             };
             await saveCameraCapture(record);
-            setCaptures((prev) => [...prev, record]);
+            setCaptures((prev) => sortNewestFirst([...prev, record]));
         }
     };
 
@@ -319,12 +339,21 @@ export function ContinuousCameraModal({ isOpen, onClose, company, zoneName, onUp
         });
     };
 
-    // Priorizar pendientes arriba y completadas (contraídas) abajo
+    // Priorizar pendientes arriba (última tomada primero) y completadas (contraídas) abajo
     const { pendingCaptures, completedCaptures } = useMemo(() => {
+        // Calcular número cronológico real (1 = primera foto tomada)
+        const chronological = [...captures].sort((a, b) => {
+            if (a.createdAt !== b.createdAt) return a.createdAt - b.createdAt;
+            return (a.seq || 0) - (b.seq || 0);
+        });
+        const numberById = new Map();
+        chronological.forEach((c, idx) => numberById.set(c.captureId, idx + 1));
+
+        const ordered = sortNewestFirst(captures);
         const pending = [];
         const completed = [];
-        captures.forEach((cap, originalIndex) => {
-            const entry = { cap, displayNumber: originalIndex + 1 };
+        ordered.forEach((cap) => {
+            const entry = { cap, displayNumber: numberById.get(cap.captureId) || 1 };
             if (isCaptureComplete(cap)) {
                 completed.push(entry);
             } else {
@@ -332,7 +361,7 @@ export function ContinuousCameraModal({ isOpen, onClose, company, zoneName, onUp
             }
         });
         return { pendingCaptures: pending, completedCaptures: completed };
-    }, [captures]);
+    }, [captures, sortNewestFirst]);
 
     const readyCount = completedCaptures.length;
     const incompleteCount = pendingCaptures.length;
