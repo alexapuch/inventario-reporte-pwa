@@ -182,8 +182,20 @@ export function ContinuousCameraModal({ isOpen, onClose, company, zoneName, onUp
         const canvas = canvasRef.current;
         if (!video || !canvas || !cameraReady) return;
 
-        const w = video.videoWidth || 1280;
-        const h = video.videoHeight || 720;
+        const rawW = video.videoWidth || 1280;
+        const rawH = video.videoHeight || 720;
+        const maxSide = 1600;
+        let w = rawW;
+        let h = rawH;
+        if (w > maxSide || h > maxSide) {
+            if (w > h) {
+                h = Math.round((h * maxSide) / w);
+                w = maxSide;
+            } else {
+                w = Math.round((w * maxSide) / h);
+                h = maxSide;
+            }
+        }
         canvas.width = w;
         canvas.height = h;
 
@@ -212,6 +224,7 @@ export function ContinuousCameraModal({ isOpen, onClose, company, zoneName, onUp
                     zoneName,
                     createdAt: capturedAt,
                     seq: captureSeq,
+                    precompressed: true,
                     dataUrl,
                     status: 'pending_review',
                     uploadedUrl: null,
@@ -221,7 +234,7 @@ export function ContinuousCameraModal({ isOpen, onClose, company, zoneName, onUp
                 setCaptures((prev) => sortNewestFirst([...prev, record]));
             },
             'image/jpeg',
-            0.92
+            0.78
         );
     };
 

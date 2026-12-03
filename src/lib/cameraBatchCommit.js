@@ -24,6 +24,15 @@ async function runWithConcurrency(items, limit, worker) {
     return results;
 }
 
+function withTimeout(promise, ms, label) {
+    return Promise.race([
+        promise,
+        new Promise((_, reject) =>
+            setTimeout(() => reject(new Error(`Tiempo agotado (${label})`)), ms)
+        )
+    ]);
+}
+
 /**
  * Sube una captura (si no ha sido subida ya) y devuelve su URL o marcador PENDING_OFFLINE.
  * Respeta idempotencia: si capture.uploadedUrl ya existe, la reutiliza.
@@ -35,10 +44,22 @@ async function uploadSingleCapture(capture, targetItemId, photoIndex) {
 
     const rawFile = await dataUrlToFile(capture.dataUrl, `cam_${capture.captureId}.jpg`);
     let fileToUpload = rawFile;
-    try {
-        fileToUpload = await compressImage(rawFile);
-    } catch (err) {
-        console.warn('[cameraBatchCommit] Error al comprimir, usando original:', err);
+
+    // Evitar recomprimir en iOS Safari si la captura ya viene optimizada del canvas o pesa <= 600KB
+    const alreadyOptimized =
+        capture.precompressed ||
+        (rawFile.type === 'image/jpeg' && rawFile.size <= 600 * 1024);
+
+    if (!alreadyOptimized) {
+        try {
+            fileToUpload = await withTimeout(
+                compressImage(rawFile),
+                12000,
+                'compresión de imagen'
+            );
+        } catch (err) {
+            console.warn('[cameraBatchCommit] Error/timeout al comprimir, usando original:', err);
+        }
     }
 
     if (!navigator.onLine) {
@@ -50,10 +71,18 @@ async function uploadSingleCapture(capture, targetItemId, photoIndex) {
     const timestamp = Date.now();
     const storagePath = `evidence/${capture.zoneName}/${targetItemId}/${photoIndex}_${timestamp}_${capture.captureId.slice(0, 8)}.jpeg`;
     const storageRef = ref(storage, storagePath);
-    const snapshot = await uploadBytes(storageRef, fileToUpload, {
-        contentType: fileToUpload.type || 'image/jpeg'
-    });
-    const downloadUrl = await getDownloadURL(snapshot.ref);
+    const snapshot = await withTimeout(
+        uploadBytes(storageRef, fileToUpload, {
+            contentType: fileToUpload.type || 'image/jpeg'
+        }),
+        25000,
+        'subida a Storage'
+    );
+    const downloadUrl = await withTimeout(
+        getDownloadURL(snapshot.ref),
+        10000,
+        'obtener URL'
+    );
 
     // Guardar URL en IndexedDB para evitar duplicados si el usuario reintenta
     await saveCameraCapture({
