@@ -1,6 +1,7 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import {
-    X, Camera, Trash2, Plus, Check, AlertCircle, ImagePlus, Loader2, Layers, WifiOff
+    X, Camera, Trash2, Check, AlertCircle, ImagePlus, Loader2,
+    Layers, WifiOff, RotateCcw, ChevronDown, ChevronUp, MessageSquarePlus
 } from 'lucide-react';
 import { DEFAULT_CATEGORIES, CATALOG_ITEMS, ITEM_STATUSES, STATUS_LABELS } from '../../data/constants';
 import {
@@ -11,6 +12,11 @@ import {
     removeCameraCaptures
 } from '../../lib/cameraQueueStorage';
 import { commitCameraCaptures } from '../../lib/cameraBatchCommit';
+import {
+    formatClassificationLabel,
+    isCaptureComplete,
+    getQuickFrequentItems
+} from '../../lib/cameraCatalogHelpers';
 
 const createEmptyDetection = () => ({
     id: crypto.randomUUID(),
@@ -30,10 +36,19 @@ export function ContinuousCameraModal({ isOpen, onClose, company, zoneName, onUp
 
     const [cameraError, setCameraError] = useState('');
     const [cameraReady, setCameraReady] = useState(false);
-    const [flashActive, setFlashActive] = useState(false);
+    const [captureFeedback, setCaptureFeedback] = useState(false);
 
     const [captures, setCaptures] = useState([]);
     const [previewCapture, setPreviewCapture] = useState(null);
+
+    // Tarjetas expandidas manualmente (las pendientes siempre se muestran expandidas)
+    const [expandedIds, setExpandedIds] = useState(() => new Set());
+    // Desplegable de observación por detección
+    const [openNotesIds, setOpenNotesIds] = useState(() => new Set());
+
+    // Última clasificación y recientes en la sesión (para acceso en 1 toque)
+    const [lastClassification, setLastClassification] = useState(null);
+    const [recentItems, setRecentItems] = useState([]);
 
     const [isCommitting, setIsCommitting] = useState(false);
     const [commitProgress, setCommitProgress] = useState({ done: 0, total: 0 });
@@ -87,7 +102,7 @@ export function ContinuousCameraModal({ isOpen, onClose, company, zoneName, onUp
 
         async function startCamera() {
             if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-                setCameraError('Tu navegador no soporta cámara integrada. Usa el botón "Galería / Archivo".');
+                setCameraError('Tu navegador no soporta cámara integrada. Usa el botón "Galería".');
                 return;
             }
             try {
@@ -113,7 +128,7 @@ export function ContinuousCameraModal({ isOpen, onClose, company, zoneName, onUp
                 console.warn('[ContinuousCameraModal] getUserMedia error:', err);
                 if (!cancelled) {
                     setCameraError(
-                        'No se pudo abrir la cámara en vivo. Verifica permisos en Safari o usa "Galería / Archivo".'
+                        'No se pudo abrir la cámara en vivo. Verifica permisos en Safari o usa "Galería".'
                     );
                 }
             }
@@ -126,8 +141,32 @@ export function ContinuousCameraModal({ isOpen, onClose, company, zoneName, onUp
         };
     }, [isOpen, stopStream]);
 
-    // Captura continua instantánea desde el visor
-    const handleCaptureFrame = async () => {
+    // Elementos frecuentes/recientes calculados de la zona actual + sesión
+    const quickFrequentItems = useMemo(
+        () =>
+            getQuickFrequentItems({
+                checklists: company?.checklists || [],
+                zoneName,
+                recentItems,
+                limit: 6
+            }),
+        [company?.checklists, zoneName, recentItems]
+    );
+
+    const recordClassificationUsage = useCallback((categoryId, name, type = null) => {
+        if (!categoryId || !name) return;
+        const entry = { categoryId, name, type: type || null };
+        setLastClassification(entry);
+        setRecentItems((prev) => {
+            const filtered = prev.filter(
+                (i) => !(i.categoryId === entry.categoryId && i.name === entry.name && i.type === entry.type)
+            );
+            return [entry, ...filtered].slice(0, 6);
+        });
+    }, []);
+
+    // Captura continua instantánea sin bloquear nuevos disparos
+    const handleCaptureFrame = () => {
         const video = videoRef.current;
         const canvas = canvasRef.current;
         if (!video || !canvas || !cameraReady) return;
@@ -140,11 +179,11 @@ export function ContinuousCameraModal({ isOpen, onClose, company, zoneName, onUp
         const ctx = canvas.getContext('2d');
         ctx.drawImage(video, 0, 0, w, h);
 
-        // Feedback visual y táctil inmediato
-        setFlashActive(true);
-        setTimeout(() => setFlashActive(false), 120);
+        // Feedback visual discreto e inmediato
+        setCaptureFeedback(true);
+        setTimeout(() => setCaptureFeedback(false), 450);
         if (navigator.vibrate) {
-            try { navigator.vibrate(25); } catch {}
+            try { navigator.vibrate(20); } catch {}
         }
 
         canvas.toBlob(
@@ -206,11 +245,32 @@ export function ContinuousCameraModal({ isOpen, onClose, company, zoneName, onUp
         }
     };
 
-    const handleDetectionChange = async (captureId, detId, patch) => {
+    const handleDetectionChange = async (captureId, detId, patch, trackUsage = false) => {
         await updateCaptureRecord(captureId, (c) => ({
             ...c,
-            detections: c.detections.map((d) => (d.id === detId ? { ...d, ...patch } : d))
+            detections: c.detections.map((d) => {
+                if (d.id !== detId) return d;
+                const next = { ...d, ...patch };
+                if (trackUsage && next.categoryId && next.name) {
+                    recordClassificationUsage(next.categoryId, next.name, next.type || null);
+                }
+                return next;
+            })
         }));
+    };
+
+    // Aplicar clasificación rápida en 1 toque (sin copiar estado ni observaciones)
+    const handleQuickAssign = async (captureId, detId, preset) => {
+        await handleDetectionChange(
+            captureId,
+            detId,
+            {
+                categoryId: preset.categoryId,
+                name: preset.name,
+                type: preset.type || null
+            },
+            true
+        );
     };
 
     const handleAddDetection = async (captureId) => {
@@ -218,6 +278,7 @@ export function ContinuousCameraModal({ isOpen, onClose, company, zoneName, onUp
             ...c,
             detections: [...c.detections, createEmptyDetection()]
         }));
+        setExpandedIds((prev) => new Set(prev).add(captureId));
     };
 
     const handleRemoveDetection = async (captureId, detId) => {
@@ -230,38 +291,74 @@ export function ContinuousCameraModal({ isOpen, onClose, company, zoneName, onUp
     const handleDeleteCapture = async (captureId) => {
         await removeCameraCapture(captureId);
         setCaptures((prev) => prev.filter((c) => c.captureId !== captureId));
+        setExpandedIds((prev) => {
+            const next = new Set(prev);
+            next.delete(captureId);
+            return next;
+        });
     };
 
-    const readyCount = captures.filter(
-        (c) => Array.isArray(c.detections) && c.detections.some((d) => d.categoryId && d.name && d.itemStatus)
-    ).length;
+    const toggleExpandCard = (captureId) => {
+        setExpandedIds((prev) => {
+            const next = new Set(prev);
+            if (next.has(captureId)) {
+                next.delete(captureId);
+            } else {
+                next.add(captureId);
+            }
+            return next;
+        });
+    };
 
-    const incompleteCount = captures.length - readyCount;
+    const toggleNotesInput = (detId) => {
+        setOpenNotesIds((prev) => {
+            const next = new Set(prev);
+            if (next.has(detId)) next.delete(detId);
+            else next.add(detId);
+            return next;
+        });
+    };
+
+    // Priorizar pendientes arriba y completadas (contraídas) abajo
+    const { pendingCaptures, completedCaptures } = useMemo(() => {
+        const pending = [];
+        const completed = [];
+        captures.forEach((cap, originalIndex) => {
+            const entry = { cap, displayNumber: originalIndex + 1 };
+            if (isCaptureComplete(cap)) {
+                completed.push(entry);
+            } else {
+                pending.push(entry);
+            }
+        });
+        return { pendingCaptures: pending, completedCaptures: completed };
+    }, [captures]);
+
+    const readyCount = completedCaptures.length;
+    const incompleteCount = pendingCaptures.length;
 
     const handleConfirmAll = async () => {
-        const readyCaptures = captures.filter(
-            (c) => Array.isArray(c.detections) && c.detections.some((d) => d.categoryId && d.name && d.itemStatus)
-        );
-        if (readyCaptures.length === 0) {
-            alert('Asigna al menos categoría, elemento y estado a una fotografía antes de confirmar.');
+        const readyList = completedCaptures.map((e) => e.cap);
+        if (readyList.length === 0) {
+            alert('Clasifica al menos una fotografía (categoría, elemento y estado) antes de confirmar.');
             return;
         }
 
         if (
             incompleteCount > 0 &&
             !window.confirm(
-                `Hay ${incompleteCount} foto(s) sin clasificar completamente. Se incorporarán las ${readyCount} clasificadas y las pendientes seguirán guardadas en esta zona. ¿Continuar?`
+                `Hay ${incompleteCount} foto(s) pendientes. Se incorporarán las ${readyList.length} clasificadas y las pendientes seguirán guardadas en esta zona. ¿Continuar?`
             )
         ) {
             return;
         }
 
         setIsCommitting(true);
-        setCommitProgress({ done: 0, total: readyCaptures.length });
+        setCommitProgress({ done: 0, total: readyList.length });
 
         try {
             const { updatedChecklists, committedCaptureIds } = await commitCameraCaptures({
-                captures: readyCaptures,
+                captures: readyList,
                 existingChecklists: company.checklists || [],
                 zoneName,
                 onProgress: (done, total) => setCommitProgress({ done, total })
@@ -288,10 +385,389 @@ export function ContinuousCameraModal({ isOpen, onClose, company, zoneName, onUp
 
     if (!isOpen) return null;
 
+    const renderCaptureCard = ({ cap, displayNumber }) => {
+        const complete = isCaptureComplete(cap);
+        const isExpanded = !complete || expandedIds.has(cap.captureId);
+
+        // Tarjeta contraída para fotos completamente clasificadas
+        if (!isExpanded) {
+            const firstDet = cap.detections[0];
+            const extraCount = cap.detections.length - 1;
+            const statusObj = STATUS_LABELS[firstDet?.itemStatus];
+
+            return (
+                <div
+                    key={cap.captureId}
+                    onClick={() => toggleExpandCard(cap.captureId)}
+                    className="flex items-center gap-3 p-2.5 rounded-xl border border-emerald-500/40 bg-slate-800/70 active:bg-slate-800 cursor-pointer"
+                >
+                    <button
+                        type="button"
+                        onClick={(e) => {
+                            e.stopPropagation();
+                            setPreviewCapture(cap);
+                        }}
+                        className="w-11 h-11 rounded-lg overflow-hidden bg-slate-950 shrink-0 border border-slate-700"
+                    >
+                        <img
+                            src={cap.dataUrl}
+                            alt={`Foto ${displayNumber}`}
+                            className="w-full h-full object-cover"
+                        />
+                    </button>
+
+                    <div className="flex-1 min-w-0">
+                        <div className="flex items-center gap-1.5">
+                            <span className="text-xs font-bold text-white truncate">
+                                #{displayNumber} · {formatClassificationLabel(firstDet)}
+                            </span>
+                            {extraCount > 0 && (
+                                <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-blue-500/20 text-blue-300 shrink-0">
+                                    +{extraCount}
+                                </span>
+                            )}
+                        </div>
+                        <div className="flex items-center gap-2 mt-0.5">
+                            <span
+                                className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${
+                                    firstDet?.itemStatus === ITEM_STATUSES.GOOD
+                                        ? 'bg-emerald-500/20 text-emerald-300'
+                                        : firstDet?.itemStatus === ITEM_STATUSES.REGULAR
+                                            ? 'bg-amber-500/20 text-amber-300'
+                                            : 'bg-rose-500/20 text-rose-300'
+                                }`}
+                            >
+                                {statusObj?.label || 'Listo'}
+                            </span>
+                            {firstDet?.sameUnitAsPrevious && (
+                                <span className="text-[10px] text-slate-400">Mismo equipo</span>
+                            )}
+                            {firstDet?.notes && (
+                                <span className="text-[10px] text-slate-400 truncate max-w-[120px]">
+                                    · {firstDet.notes}
+                                </span>
+                            )}
+                        </div>
+                    </div>
+
+                    <div className="flex items-center gap-1 shrink-0">
+                        <ChevronDown size={18} className="text-slate-400" />
+                    </div>
+                </div>
+            );
+        }
+
+        // Tarjeta expandida (pendiente o editando)
+        return (
+            <div
+                key={cap.captureId}
+                className={`rounded-xl border p-3 bg-slate-800/95 space-y-2.5 ${
+                    complete ? 'border-emerald-500/50' : 'border-amber-500/40'
+                }`}
+            >
+                <div className="flex items-center gap-3">
+                    <button
+                        type="button"
+                        onClick={() => setPreviewCapture(cap)}
+                        className="w-14 h-14 rounded-lg overflow-hidden bg-slate-950 shrink-0 border border-slate-700"
+                    >
+                        <img
+                            src={cap.dataUrl}
+                            alt={`Captura ${displayNumber}`}
+                            className="w-full h-full object-cover"
+                        />
+                    </button>
+
+                    <div className="flex-1 min-w-0">
+                        <div className="flex items-center justify-between">
+                            <span className="text-xs font-bold text-slate-100">
+                                Foto #{displayNumber}
+                            </span>
+                            <div className="flex items-center gap-1.5">
+                                <span
+                                    className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                                        complete
+                                            ? 'bg-emerald-500/20 text-emerald-300'
+                                            : 'bg-amber-500/20 text-amber-300'
+                                    }`}
+                                >
+                                    {complete ? 'Clasificada' : 'Pendiente'}
+                                </span>
+                                {complete && (
+                                    <button
+                                        type="button"
+                                        onClick={() => toggleExpandCard(cap.captureId)}
+                                        className="p-1 text-slate-400 hover:text-white"
+                                        title="Contraer"
+                                    >
+                                        <ChevronUp size={16} />
+                                    </button>
+                                )}
+                                <button
+                                    type="button"
+                                    onClick={() => handleDeleteCapture(cap.captureId)}
+                                    disabled={isCommitting}
+                                    className="p-1 text-slate-400 hover:text-red-400"
+                                    title="Eliminar foto"
+                                >
+                                    <Trash2 size={16} />
+                                </button>
+                            </div>
+                        </div>
+                        <p className="text-[11px] text-slate-400">
+                            {new Date(cap.createdAt).toLocaleTimeString('es-MX', {
+                                hour: '2-digit',
+                                minute: '2-digit',
+                                second: '2-digit'
+                            })}
+                        </p>
+                    </div>
+                </div>
+
+                {/* Detecciones dentro de la foto */}
+                <div className="space-y-2.5">
+                    {cap.detections.map((det, dIdx) => {
+                        const catalogOptions = det.categoryId
+                            ? CATALOG_ITEMS[det.categoryId] || []
+                            : [];
+                        const selectedCatalogObj = catalogOptions.find((c) => c.name === det.name);
+                        const notesVisible = openNotesIds.has(det.id) || Boolean(det.notes);
+
+                        return (
+                            <div
+                                key={det.id}
+                                className="p-2.5 rounded-lg bg-slate-900/90 border border-slate-700/80 space-y-2"
+                            >
+                                {cap.detections.length > 1 && (
+                                    <div className="flex items-center justify-between text-[11px] text-slate-400">
+                                        <span className="font-semibold">
+                                            Elemento {dIdx + 1} en esta foto
+                                        </span>
+                                        <button
+                                            type="button"
+                                            onClick={() => handleRemoveDetection(cap.captureId, det.id)}
+                                            className="text-red-400 hover:underline"
+                                        >
+                                            Quitar
+                                        </button>
+                                    </div>
+                                )}
+
+                                {/* Acceso rápido: Repetir última clasificación (1 toque) */}
+                                {lastClassification && !det.name && (
+                                    <button
+                                        type="button"
+                                        onClick={() =>
+                                            handleQuickAssign(cap.captureId, det.id, lastClassification)
+                                        }
+                                        className="w-full py-2 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-500 active:scale-[0.99] text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow"
+                                    >
+                                        <RotateCcw size={14} />
+                                        Repetir: {formatClassificationLabel(lastClassification)}
+                                    </button>
+                                )}
+
+                                {/* Chips de elementos frecuentes/recientes (sin pasar por categoría) */}
+                                {!det.name && quickFrequentItems.length > 0 && (
+                                    <div className="flex flex-wrap gap-1.5">
+                                        {quickFrequentItems.map((qItem) => (
+                                            <button
+                                                key={`${qItem.categoryId}-${qItem.name}-${qItem.type || ''}`}
+                                                type="button"
+                                                onClick={() =>
+                                                    handleQuickAssign(cap.captureId, det.id, qItem)
+                                                }
+                                                className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 active:bg-blue-600 border border-slate-700 text-[11px] font-semibold text-slate-200 transition-colors"
+                                            >
+                                                {qItem.label}
+                                            </button>
+                                        ))}
+                                    </div>
+                                )}
+
+                                {/* Selector completo de Categoría */}
+                                <div className="grid grid-cols-2 gap-1.5">
+                                    {DEFAULT_CATEGORIES.map((cat) => (
+                                        <button
+                                            key={cat.id}
+                                            type="button"
+                                            onClick={() =>
+                                                handleDetectionChange(cap.captureId, det.id, {
+                                                    categoryId: cat.id,
+                                                    name: '',
+                                                    type: null
+                                                })
+                                            }
+                                            className={`py-1.5 px-2 rounded-lg text-xs font-semibold border transition-colors ${
+                                                det.categoryId === cat.id
+                                                    ? 'bg-blue-600 border-blue-500 text-white'
+                                                    : 'bg-slate-800 border-slate-700 text-slate-300'
+                                            }`}
+                                        >
+                                            {cat.name}
+                                        </button>
+                                    ))}
+                                </div>
+
+                                {/* Selector de elemento del catálogo */}
+                                {det.categoryId && (
+                                    <select
+                                        value={det.name}
+                                        onChange={(e) =>
+                                            handleDetectionChange(
+                                                cap.captureId,
+                                                det.id,
+                                                { name: e.target.value, type: null },
+                                                true
+                                            )
+                                        }
+                                        className="w-full bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-2 text-xs text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                                    >
+                                        <option value="">Selecciona del catálogo...</option>
+                                        {catalogOptions.map((opt) => (
+                                            <option key={opt.name} value={opt.name}>
+                                                {opt.name}
+                                            </option>
+                                        ))}
+                                    </select>
+                                )}
+
+                                {/* Subtipo de extintor */}
+                                {selectedCatalogObj?.requiresType && (
+                                    <div className="flex flex-wrap gap-1.5 items-center">
+                                        <span className="text-[11px] text-slate-400 mr-1">Tipo:</span>
+                                        <button
+                                            type="button"
+                                            onClick={() =>
+                                                handleDetectionChange(
+                                                    cap.captureId,
+                                                    det.id,
+                                                    { type: null },
+                                                    true
+                                                )
+                                            }
+                                            className={`px-2 py-1 rounded text-[11px] font-semibold border ${
+                                                !det.type
+                                                    ? 'bg-slate-600 border-slate-400 text-white'
+                                                    : 'bg-slate-800 border-slate-700 text-slate-400'
+                                            }`}
+                                        >
+                                            Sin esp.
+                                        </button>
+                                        {selectedCatalogObj.options.map((opt) => (
+                                            <button
+                                                key={opt}
+                                                type="button"
+                                                onClick={() =>
+                                                    handleDetectionChange(
+                                                        cap.captureId,
+                                                        det.id,
+                                                        { type: opt },
+                                                        true
+                                                    )
+                                                }
+                                                className={`px-2.5 py-1 rounded text-[11px] font-bold border ${
+                                                    det.type === opt
+                                                        ? 'bg-indigo-600 border-indigo-400 text-white'
+                                                        : 'bg-slate-800 border-slate-700 text-slate-300'
+                                                }`}
+                                            >
+                                                {opt}
+                                            </button>
+                                        ))}
+                                    </div>
+                                )}
+
+                                {/* Estado de conservación (1 toque) */}
+                                <div className="grid grid-cols-3 gap-1.5">
+                                    {[
+                                        { id: ITEM_STATUSES.GOOD, active: 'bg-emerald-600 border-emerald-400 text-white' },
+                                        { id: ITEM_STATUSES.REGULAR, active: 'bg-amber-600 border-amber-400 text-white' },
+                                        { id: ITEM_STATUSES.BAD, active: 'bg-rose-600 border-rose-400 text-white' }
+                                    ].map((st) => (
+                                        <button
+                                            key={st.id}
+                                            type="button"
+                                            onClick={() =>
+                                                handleDetectionChange(cap.captureId, det.id, {
+                                                    itemStatus: st.id
+                                                })
+                                            }
+                                            className={`py-2 rounded-lg text-xs font-semibold border transition-colors ${
+                                                det.itemStatus === st.id
+                                                    ? st.active
+                                                    : 'bg-slate-800 border-slate-700 text-slate-300'
+                                            }`}
+                                        >
+                                            {STATUS_LABELS[st.id].label}
+                                        </button>
+                                    ))}
+                                </div>
+
+                                {/* Controles secundarios compactos */}
+                                <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                                    <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer">
+                                        <input
+                                            type="checkbox"
+                                            checked={!!det.sameUnitAsPrevious}
+                                            onChange={(e) =>
+                                                handleDetectionChange(cap.captureId, det.id, {
+                                                    sameUnitAsPrevious: e.target.checked
+                                                })
+                                            }
+                                            className="rounded border-slate-600 bg-slate-800 text-blue-600"
+                                        />
+                                        Mismo equipo (no sumar)
+                                    </label>
+
+                                    <div className="flex items-center gap-3">
+                                        <button
+                                            type="button"
+                                            onClick={() => toggleNotesInput(det.id)}
+                                            className="inline-flex items-center gap-1 text-[11px] text-slate-400 hover:text-slate-200"
+                                        >
+                                            <MessageSquarePlus size={13} /> Obs.
+                                        </button>
+                                        {dIdx === cap.detections.length - 1 && (
+                                            <button
+                                                type="button"
+                                                onClick={() => handleAddDetection(cap.captureId)}
+                                                className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-400 hover:text-blue-300"
+                                            >
+                                                <Layers size={13} /> + Elemento
+                                            </button>
+                                        )}
+                                    </div>
+                                </div>
+
+                                {notesVisible && (
+                                    <input
+                                        type="text"
+                                        value={det.notes || ''}
+                                        onChange={(e) =>
+                                            handleDetectionChange(cap.captureId, det.id, {
+                                                notes: e.target.value
+                                            })
+                                        }
+                                        placeholder="Observación manual (opcional)..."
+                                        className="w-full bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                                    />
+                                )}
+                            </div>
+                        );
+                    })}
+                </div>
+            </div>
+        );
+    };
+
     return (
         <div className="fixed inset-0 z-50 bg-slate-950 text-white flex flex-col overflow-hidden">
-            {/* Header compacto */}
-            <header className="flex items-center justify-between px-4 py-2.5 bg-slate-900 border-b border-slate-800 shrink-0">
+            {/* Header con respeto de safe-area iOS */}
+            <header
+                className="flex items-center justify-between px-4 pb-2.5 bg-slate-900 border-b border-slate-800 shrink-0"
+                style={{ paddingTop: 'max(0.625rem, env(safe-area-inset-top))' }}
+            >
                 <div className="min-w-0">
                     <div className="flex items-center gap-2">
                         <span className="text-xs font-bold uppercase tracking-wider text-blue-400">
@@ -299,7 +775,7 @@ export function ContinuousCameraModal({ isOpen, onClose, company, zoneName, onUp
                         </span>
                         {!isOnline && (
                             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40">
-                                <WifiOff size={10} /> Sin red (guardado local)
+                                <WifiOff size={10} /> Offline
                             </span>
                         )}
                     </div>
@@ -308,7 +784,9 @@ export function ContinuousCameraModal({ isOpen, onClose, company, zoneName, onUp
 
                 <div className="flex items-center gap-2">
                     <span className="px-2.5 py-1 rounded-full bg-slate-800 text-xs font-bold text-slate-200">
-                        {captures.length} {captures.length === 1 ? 'foto' : 'fotos'}
+                        {incompleteCount > 0
+                            ? `${incompleteCount} pend. · ${readyCount} listas`
+                            : `${captures.length} ${captures.length === 1 ? 'foto' : 'fotos'}`}
                     </span>
                     <button
                         onClick={onClose}
@@ -321,18 +799,18 @@ export function ContinuousCameraModal({ isOpen, onClose, company, zoneName, onUp
                 </div>
             </header>
 
-            {/* Visor de cámara (parte superior fija) */}
-            <div className="relative bg-black shrink-0 h-[38vh] min-h-[220px] max-h-[360px] flex items-center justify-center overflow-hidden">
+            {/* Visor de cámara */}
+            <div className="relative bg-black shrink-0 h-[34vh] min-h-[210px] max-h-[320px] flex items-center justify-center overflow-hidden">
                 {cameraError ? (
-                    <div className="p-6 text-center max-w-sm space-y-3">
-                        <AlertCircle className="mx-auto text-amber-400" size={32} />
+                    <div className="p-5 text-center max-w-sm space-y-2.5">
+                        <AlertCircle className="mx-auto text-amber-400" size={28} />
                         <p className="text-xs text-slate-300">{cameraError}</p>
                         <button
                             type="button"
                             onClick={() => fileInputRef.current?.click()}
                             className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold"
                         >
-                            <ImagePlus size={18} /> Usar Galería / Cámara nativa
+                            <ImagePlus size={18} /> Usar Galería
                         </button>
                     </div>
                 ) : (
@@ -344,8 +822,10 @@ export function ContinuousCameraModal({ isOpen, onClose, company, zoneName, onUp
                             muted
                             className="w-full h-full object-cover"
                         />
-                        {flashActive && (
-                            <div className="absolute inset-0 bg-white/70 pointer-events-none transition-opacity duration-100" />
+                        {captureFeedback && (
+                            <div className="absolute top-2.5 left-1/2 -translate-x-1/2 px-3 py-1 rounded-full bg-emerald-600/90 text-white text-[11px] font-bold shadow pointer-events-none">
+                                ✓ Foto capturada
+                            </div>
                         )}
                     </>
                 )}
@@ -361,7 +841,7 @@ export function ContinuousCameraModal({ isOpen, onClose, company, zoneName, onUp
                     className="hidden"
                 />
 
-                {/* Controles sobre el visor */}
+                {/* Controles accesibles con el pulgar */}
                 <div className="absolute bottom-3 inset-x-0 px-4 flex items-center justify-between pointer-events-none">
                     <button
                         type="button"
@@ -388,268 +868,33 @@ export function ContinuousCameraModal({ isOpen, onClose, company, zoneName, onUp
                 </div>
             </div>
 
-            {/* Lista en vivo debajo de la cámara */}
-            <div className="flex-1 overflow-y-auto bg-slate-900 px-3 py-3 space-y-3">
+            {/* Lista en vivo: primero pendientes, abajo clasificadas contraídas */}
+            <div className="flex-1 overflow-y-auto bg-slate-900 px-3 py-3 space-y-2.5">
                 {captures.length === 0 ? (
                     <div className="text-center py-8 text-slate-400 text-sm">
                         Toca el botón blanco para capturar fotos consecutivamente sin cerrar la cámara.
                     </div>
                 ) : (
-                    captures.map((cap, idx) => {
-                        const isComplete = cap.detections.some(
-                            (d) => d.categoryId && d.name && d.itemStatus
-                        );
+                    <>
+                        {pendingCaptures.map(renderCaptureCard)}
 
-                        return (
-                            <div
-                                key={cap.captureId}
-                                className={`rounded-xl border p-3 bg-slate-800/90 space-y-3 ${
-                                    isComplete ? 'border-emerald-500/50' : 'border-slate-700'
-                                }`}
-                            >
-                                {/* Cabecera de captura */}
-                                <div className="flex items-start gap-3">
-                                    <button
-                                        type="button"
-                                        onClick={() => setPreviewCapture(cap)}
-                                        className="w-16 h-16 rounded-lg overflow-hidden bg-slate-950 shrink-0 border border-slate-700"
-                                    >
-                                        <img
-                                            src={cap.dataUrl}
-                                            alt={`Captura ${idx + 1}`}
-                                            className="w-full h-full object-cover"
-                                        />
-                                    </button>
-
-                                    <div className="flex-1 min-w-0">
-                                        <div className="flex items-center justify-between">
-                                            <span className="text-xs font-bold text-slate-200">
-                                                Foto #{idx + 1}
-                                            </span>
-                                            <div className="flex items-center gap-2">
-                                                <span
-                                                    className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                                                        isComplete
-                                                            ? 'bg-emerald-500/20 text-emerald-300'
-                                                            : 'bg-amber-500/20 text-amber-300'
-                                                    }`}
-                                                >
-                                                    {isComplete ? 'Lista' : 'Por clasificar'}
-                                                </span>
-                                                <button
-                                                    type="button"
-                                                    onClick={() => handleDeleteCapture(cap.captureId)}
-                                                    disabled={isCommitting}
-                                                    className="p-1 text-slate-400 hover:text-red-400"
-                                                    title="Eliminar foto"
-                                                >
-                                                    <Trash2 size={16} />
-                                                </button>
-                                            </div>
-                                        </div>
-                                        <p className="text-[11px] text-slate-400 mt-0.5">
-                                            {new Date(cap.createdAt).toLocaleTimeString('es-MX', {
-                                                hour: '2-digit',
-                                                minute: '2-digit',
-                                                second: '2-digit'
-                                            })}
-                                        </p>
-                                    </div>
+                        {completedCaptures.length > 0 && (
+                            <div className="pt-2 space-y-2">
+                                <div className="text-[11px] font-bold uppercase tracking-wider text-emerald-400 px-1">
+                                    Clasificadas ({completedCaptures.length}) — toca para editar
                                 </div>
-
-                                {/* Elementos detectados / asignados en esta foto */}
-                                <div className="space-y-2.5">
-                                    {cap.detections.map((det, dIdx) => {
-                                        const catalogOptions = det.categoryId
-                                            ? CATALOG_ITEMS[det.categoryId] || []
-                                            : [];
-                                        const selectedCatalogObj = catalogOptions.find(
-                                            (c) => c.name === det.name
-                                        );
-
-                                        return (
-                                            <div
-                                                key={det.id}
-                                                className="p-2.5 rounded-lg bg-slate-900/80 border border-slate-700/80 space-y-2"
-                                            >
-                                                {cap.detections.length > 1 && (
-                                                    <div className="flex items-center justify-between text-[11px] text-slate-400">
-                                                        <span className="font-semibold">
-                                                            Elemento {dIdx + 1} en esta foto
-                                                        </span>
-                                                        <button
-                                                            type="button"
-                                                            onClick={() =>
-                                                                handleRemoveDetection(cap.captureId, det.id)
-                                                            }
-                                                            className="text-red-400 hover:underline"
-                                                        >
-                                                            Quitar
-                                                        </button>
-                                                    </div>
-                                                )}
-
-                                                {/* Categoría en 1 toque */}
-                                                <div className="grid grid-cols-2 gap-1.5">
-                                                    {DEFAULT_CATEGORIES.map((cat) => (
-                                                        <button
-                                                            key={cat.id}
-                                                            type="button"
-                                                            onClick={() =>
-                                                                handleDetectionChange(cap.captureId, det.id, {
-                                                                    categoryId: cat.id,
-                                                                    name: '',
-                                                                    type: null
-                                                                })
-                                                            }
-                                                            className={`py-1.5 px-2 rounded-lg text-xs font-semibold border transition-colors ${
-                                                                det.categoryId === cat.id
-                                                                    ? 'bg-blue-600 border-blue-500 text-white'
-                                                                    : 'bg-slate-800 border-slate-700 text-slate-300'
-                                                            }`}
-                                                        >
-                                                            {cat.name}
-                                                        </button>
-                                                    ))}
-                                                </div>
-
-                                                {/* Selector de elemento del catálogo */}
-                                                {det.categoryId && (
-                                                    <select
-                                                        value={det.name}
-                                                        onChange={(e) =>
-                                                            handleDetectionChange(cap.captureId, det.id, {
-                                                                name: e.target.value,
-                                                                type: null
-                                                            })
-                                                        }
-                                                        className="w-full bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-2 text-xs text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
-                                                    >
-                                                        <option value="">Selecciona del catálogo...</option>
-                                                        {catalogOptions.map((opt) => (
-                                                            <option key={opt.name} value={opt.name}>
-                                                                {opt.name}
-                                                            </option>
-                                                        ))}
-                                                    </select>
-                                                )}
-
-                                                {/* Subtipo de extintor (sin inventar si no es legible) */}
-                                                {selectedCatalogObj?.requiresType && (
-                                                    <div className="flex flex-wrap gap-1.5 items-center">
-                                                        <span className="text-[11px] text-slate-400 mr-1">
-                                                            Tipo:
-                                                        </span>
-                                                        <button
-                                                            type="button"
-                                                            onClick={() =>
-                                                                handleDetectionChange(cap.captureId, det.id, {
-                                                                    type: null
-                                                                })
-                                                            }
-                                                            className={`px-2 py-1 rounded text-[11px] font-semibold border ${
-                                                                !det.type
-                                                                    ? 'bg-slate-600 border-slate-400 text-white'
-                                                                    : 'bg-slate-800 border-slate-700 text-slate-400'
-                                                            }`}
-                                                        >
-                                                            Sin especificar
-                                                        </button>
-                                                        {selectedCatalogObj.options.map((opt) => (
-                                                            <button
-                                                                key={opt}
-                                                                type="button"
-                                                                onClick={() =>
-                                                                    handleDetectionChange(cap.captureId, det.id, {
-                                                                        type: opt
-                                                                    })
-                                                                }
-                                                                className={`px-2.5 py-1 rounded text-[11px] font-bold border ${
-                                                                    det.type === opt
-                                                                        ? 'bg-indigo-600 border-indigo-400 text-white'
-                                                                        : 'bg-slate-800 border-slate-700 text-slate-300'
-                                                                }`}
-                                                            >
-                                                                {opt}
-                                                            </button>
-                                                        ))}
-                                                    </div>
-                                                )}
-
-                                                {/* Estado (explícito, no asumido) */}
-                                                <div className="grid grid-cols-3 gap-1.5">
-                                                    {[
-                                                        { id: ITEM_STATUSES.GOOD, active: 'bg-emerald-600 border-emerald-400 text-white' },
-                                                        { id: ITEM_STATUSES.REGULAR, active: 'bg-amber-600 border-amber-400 text-white' },
-                                                        { id: ITEM_STATUSES.BAD, active: 'bg-rose-600 border-rose-400 text-white' }
-                                                    ].map((st) => (
-                                                        <button
-                                                            key={st.id}
-                                                            type="button"
-                                                            onClick={() =>
-                                                                handleDetectionChange(cap.captureId, det.id, {
-                                                                    itemStatus: st.id
-                                                                })
-                                                            }
-                                                            className={`py-1.5 rounded-lg text-[11px] font-semibold border transition-colors ${
-                                                                det.itemStatus === st.id
-                                                                    ? st.active
-                                                                    : 'bg-slate-800 border-slate-700 text-slate-300'
-                                                            }`}
-                                                        >
-                                                            {STATUS_LABELS[st.id].label}
-                                                        </button>
-                                                    ))}
-                                                </div>
-
-                                                {/* Misma unidad + Observación manual */}
-                                                <div className="flex flex-col gap-1.5 pt-1">
-                                                    <label className="inline-flex items-center gap-2 text-[11px] text-slate-300 cursor-pointer">
-                                                        <input
-                                                            type="checkbox"
-                                                            checked={!!det.sameUnitAsPrevious}
-                                                            onChange={(e) =>
-                                                                handleDetectionChange(cap.captureId, det.id, {
-                                                                    sameUnitAsPrevious: e.target.checked
-                                                                })
-                                                            }
-                                                            className="rounded border-slate-600 bg-slate-800 text-blue-600"
-                                                        />
-                                                        Foto adicional del mismo equipo (no sumar cantidad)
-                                                    </label>
-
-                                                    <input
-                                                        type="text"
-                                                        value={det.notes || ''}
-                                                        onChange={(e) =>
-                                                            handleDetectionChange(cap.captureId, det.id, {
-                                                                notes: e.target.value
-                                                            })
-                                                        }
-                                                        placeholder="Observación manual (opcional)..."
-                                                        className="w-full bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
-                                                    />
-                                                </div>
-                                            </div>
-                                        );
-                                    })}
-
-                                    <button
-                                        type="button"
-                                        onClick={() => handleAddDetection(cap.captureId)}
-                                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-400 hover:text-blue-300"
-                                    >
-                                        <Layers size={13} /> + Otro elemento en esta foto
-                                    </button>
-                                </div>
+                                {completedCaptures.map(renderCaptureCard)}
                             </div>
-                        );
-                    })
+                        )}
+                    </>
                 )}
             </div>
 
-            {/* Footer de confirmación */}
-            <footer className="px-4 py-3 bg-slate-950 border-t border-slate-800 flex items-center justify-between gap-3 shrink-0">
+            {/* Footer con safe-area iOS */}
+            <footer
+                className="px-4 pt-2.5 bg-slate-950 border-t border-slate-800 flex items-center justify-between gap-3 shrink-0"
+                style={{ paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom))' }}
+            >
                 <button
                     type="button"
                     onClick={onClose}
@@ -678,7 +923,7 @@ export function ContinuousCameraModal({ isOpen, onClose, company, zoneName, onUp
                 </button>
             </footer>
 
-            {/* Modal simple de zoom para revisar foto */}
+            {/* Zoom simple */}
             {previewCapture && (
                 <div
                     className="fixed inset-0 z-60 bg-black/90 flex items-center justify-center p-4"
