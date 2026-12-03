@@ -17,11 +17,12 @@ const PRODUCTION_CONFIG = {
 const envMode = import.meta.env.VITE_APP_ENV;
 const useEmulatorsFlag = import.meta.env.VITE_USE_EMULATORS === 'true';
 
-// En desarrollo local (vite dev), si no se indicó explícitamente 'staging', forzamos emuladores
+// En desarrollo local (vite dev), si no se indicó explícitamente 'staging', forzamos emuladores.
+// En build de producción (!import.meta.env.DEV), jamás se permite caer en modo emulador.
 export const APP_ENV =
     envMode === 'staging'
         ? 'staging'
-        : (import.meta.env.DEV || envMode === 'emulator' || useEmulatorsFlag)
+        : (import.meta.env.DEV && (envMode === 'emulator' || useEmulatorsFlag || !envMode))
             ? 'emulator'
             : 'production';
 
