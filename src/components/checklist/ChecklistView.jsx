@@ -290,6 +290,55 @@ export function ChecklistView({ company, onUpdateCompany, onViewReport, onViewSu
         onUpdateCompany({ ...company, checklists: updatedChecklists });
     };
 
+    const handleMovePhotoToTarget = (sourceItem, photoIndex, targetData) => {
+        const photoUrl = sourceItem.photos?.[photoIndex];
+        if (!photoUrl) return;
+
+        // 1. Quitar la foto del ítem origen y ajustar su count
+        let nextChecklists = checklistItems.map((item) => {
+            if (item.id !== sourceItem.id) return item;
+            const remainingPhotos = [...(item.photos || [])];
+            remainingPhotos.splice(photoIndex, 1);
+            const nextCount = Math.max(0, (item.count || 1) - 1);
+            return {
+                ...item,
+                count: nextCount,
+                photos: remainingPhotos
+            };
+        }).filter((item) => item.count > 0 || (item.photos && item.photos.length > 0));
+
+        // 2. Incorporar la foto en el destino (agrupando si coincide o creando nuevo ítem)
+        const targetIdx = nextChecklists.findIndex((item) =>
+            item.location === sourceItem.location &&
+            item.name === targetData.name &&
+            item.status === targetData.status &&
+            (item.type || null) === (targetData.type || null)
+        );
+
+        if (targetIdx !== -1) {
+            const target = nextChecklists[targetIdx];
+            nextChecklists[targetIdx] = {
+                ...target,
+                count: (target.count || 0) + 1,
+                photos: [...(target.photos || []), photoUrl]
+            };
+        } else {
+            nextChecklists.push({
+                id: crypto.randomUUID(),
+                categoryId: targetData.categoryId,
+                name: targetData.name,
+                location: sourceItem.location,
+                type: targetData.type || null,
+                count: 1,
+                status: targetData.status,
+                notes: '',
+                photos: [photoUrl]
+            });
+        }
+
+        onUpdateCompany({ ...company, checklists: nextChecklists });
+    };
+
     const showTypeSelector = selectedCatalogItems.some(i => i.requiresType);
     const activeOptions = selectedCatalogItems.find(i => i.requiresType)?.options || [];
 
@@ -837,6 +886,7 @@ export function ChecklistView({ company, onUpdateCompany, onViewReport, onViewSu
                             item={item}
                             onUpdate={handleUpdateRow}
                             onDelete={handleDeleteRow}
+                            onMovePhoto={handleMovePhotoToTarget}
                         />
                     ))
                 ) : (

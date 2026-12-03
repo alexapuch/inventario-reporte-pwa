@@ -11,7 +11,7 @@ import {
 } from '../../data/constants';
 import './ChecklistRow.css';
 
-export function ChecklistRow({ item, onUpdate, onDelete }) {
+export function ChecklistRow({ item, onUpdate, onDelete, onMovePhoto }) {
     const [isEditingNotes, setIsEditingNotes] = useState(false);
     const [isEditingItem, setIsEditingItem] = useState(false);
     const [isPhotoModalOpen, setIsPhotoModalOpen] = useState(false);
@@ -21,6 +21,8 @@ export function ChecklistRow({ item, onUpdate, onDelete }) {
     const [editName, setEditName] = useState(item.name || '');
     const [editType, setEditType] = useState(item.type || null);
     const [editStatus, setEditStatus] = useState(item.status || ITEM_STATUSES.GOOD);
+    const [selectedPhotoIndex, setSelectedPhotoIndex] = useState(null); // null = editar todo el grupo
+    const [previewPhotoUrl, setPreviewPhotoUrl] = useState(null);
 
     const statusConfig = STATUS_LABELS[item.status] || STATUS_LABELS['good'];
 
@@ -45,11 +47,23 @@ export function ChecklistRow({ item, onUpdate, onDelete }) {
         setEditName(item.name || '');
         setEditType(item.type || null);
         setEditStatus(item.status || ITEM_STATUSES.GOOD);
+        setSelectedPhotoIndex(null);
         setIsEditingItem(!isEditingItem);
     };
 
     const handleSaveEditItem = () => {
         if (!editName) return;
+        if (selectedPhotoIndex !== null && onMovePhoto) {
+            onMovePhoto(item, selectedPhotoIndex, {
+                categoryId: editCategory,
+                name: editName,
+                type: editType || null,
+                status: editStatus
+            });
+            setSelectedPhotoIndex(null);
+            setIsEditingItem(false);
+            return;
+        }
         onUpdate({
             ...item,
             categoryId: editCategory,
@@ -59,6 +73,8 @@ export function ChecklistRow({ item, onUpdate, onDelete }) {
         });
         setIsEditingItem(false);
     };
+
+    const validPhotos = (item.photos || []).map((url, idx) => ({ url, idx })).filter((p) => Boolean(p.url));
 
     const editCatalogOptions = CATALOG_ITEMS[editCategory] || [];
     const selectedEditCatalog = editCatalogOptions.find((c) => c.name === editName);
@@ -143,9 +159,71 @@ export function ChecklistRow({ item, onUpdate, onDelete }) {
                 </div>
             </div>
 
-            {/* Inline Item Editor (Category, Name, Type, Status) */}
+            {/* Inline Item Editor (Category, Name, Type, Status + Per-Photo Reassign) */}
             {isEditingItem && (
                 <div className="mt-2 p-3 rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 space-y-3 animate-fade-in">
+                    {/* Miniaturas para identificar cada foto y elegir si editar todo o solo una */}
+                    {validPhotos.length > 0 && (
+                        <div className="space-y-1.5">
+                            <div className="flex items-center justify-between text-xs">
+                                <span className="font-semibold text-slate-600 dark:text-slate-300">
+                                    {selectedPhotoIndex !== null
+                                        ? `Corrigiendo solo Foto #${selectedPhotoIndex + 1}`
+                                        : `Editando todo el grupo (${validPhotos.length} ${validPhotos.length === 1 ? 'foto' : 'fotos'})`}
+                                </span>
+                                {selectedPhotoIndex !== null && (
+                                    <button
+                                        type="button"
+                                        onClick={() => setSelectedPhotoIndex(null)}
+                                        className="text-primary font-semibold hover:underline"
+                                    >
+                                        Editar todo el grupo
+                                    </button>
+                                )}
+                            </div>
+
+                            <div className="flex flex-wrap gap-2">
+                                {validPhotos.map(({ url, idx }) => {
+                                    const displayUrl = typeof url === 'string' && url.startsWith('PENDING_OFFLINE|')
+                                        ? url.split('|')[1]
+                                        : url;
+                                    const isSel = selectedPhotoIndex === idx;
+                                    return (
+                                        <div key={idx} className="relative group">
+                                            <button
+                                                type="button"
+                                                onClick={() => setSelectedPhotoIndex(isSel ? null : idx)}
+                                                className={`w-14 h-14 rounded-lg overflow-hidden border-2 transition-all ${
+                                                    isSel
+                                                        ? 'border-primary ring-2 ring-primary/40 scale-105'
+                                                        : 'border-slate-300 dark:border-slate-600 opacity-85 hover:opacity-100'
+                                                }`}
+                                                title={`Seleccionar Foto #${idx + 1} para corregir`}
+                                            >
+                                                <img
+                                                    src={displayUrl}
+                                                    alt={`Foto ${idx + 1}`}
+                                                    className="w-full h-full object-cover"
+                                                />
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={() => setPreviewPhotoUrl(displayUrl)}
+                                                className="absolute -bottom-1 -right-1 px-1.5 py-0.5 rounded bg-slate-900/80 text-white text-[10px] font-bold"
+                                                title="Ampliar"
+                                            >
+                                                #{idx + 1}
+                                            </button>
+                                        </div>
+                                    );
+                                })}
+                            </div>
+                            <p className="text-[11px] text-slate-500">
+                                Toca una miniatura si solo quieres mover o corregir esa foto específica.
+                            </p>
+                        </div>
+                    )}
+
                     <div className="grid grid-cols-2 gap-2">
                         {DEFAULT_CATEGORIES.map((cat) => (
                             <button
@@ -240,9 +318,23 @@ export function ChecklistRow({ item, onUpdate, onDelete }) {
                             <X size={14} className="mr-1" /> Cancelar
                         </Button>
                         <Button size="sm" onClick={handleSaveEditItem} className="bg-primary text-white">
-                            <Check size={14} className="mr-1" /> Guardar cambios
+                            <Check size={14} className="mr-1" />
+                            {selectedPhotoIndex !== null ? `Mover Foto #${selectedPhotoIndex + 1}` : 'Guardar cambios'}
                         </Button>
                     </div>
+                </div>
+            )}
+
+            {previewPhotoUrl && (
+                <div
+                    className="fixed inset-0 z-50 bg-black/90 flex items-center justify-center p-4"
+                    onClick={() => setPreviewPhotoUrl(null)}
+                >
+                    <img
+                        src={previewPhotoUrl}
+                        alt="Vista previa"
+                        className="max-w-full max-h-full rounded-xl object-contain"
+                    />
                 </div>
             )}
 
