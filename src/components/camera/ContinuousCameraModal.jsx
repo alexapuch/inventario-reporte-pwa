@@ -23,7 +23,7 @@ const createEmptyDetection = () => ({
     categoryId: '',
     name: '',
     type: null,
-    itemStatus: '',
+    itemStatus: ITEM_STATUSES.GOOD,
     notes: '',
     sameUnitAsPrevious: false
 });
@@ -292,7 +292,7 @@ export function ContinuousCameraModal({ isOpen, onClose, company, zoneName, onUp
         }));
     };
 
-    // Aplicar clasificación rápida en 1 toque (sin copiar estado ni observaciones)
+    // Aplicar clasificación rápida en 1 toque (asigna Bueno por defecto para agilizar, modificable al expandir)
     const handleQuickAssign = async (captureId, detId, preset) => {
         await handleDetectionChange(
             captureId,
@@ -300,7 +300,8 @@ export function ContinuousCameraModal({ isOpen, onClose, company, zoneName, onUp
             {
                 categoryId: preset.categoryId,
                 name: preset.name,
-                type: preset.type || null
+                type: preset.type || null,
+                itemStatus: ITEM_STATUSES.GOOD
             },
             true
         );
