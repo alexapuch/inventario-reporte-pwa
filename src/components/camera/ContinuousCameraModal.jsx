@@ -63,6 +63,7 @@ export function ContinuousCameraModal({ isOpen, onClose, company, zoneName, onUp
     const [selectedIds, setSelectedIds] = useState(() => new Set());
     const [bulkCat, setBulkCat] = useState('signage');
     const [bulkCatalogOpen, setBulkCatalogOpen] = useState(false);
+    const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
 
     const [isCommitting, setIsCommitting] = useState(false);
     const [commitProgress, setCommitProgress] = useState({ done: 0, total: 0 });
@@ -485,11 +486,16 @@ export function ContinuousCameraModal({ isOpen, onClose, company, zoneName, onUp
 
     const handleBulkDeleteSelected = async () => {
         if (selectedIds.size === 0) return;
-        if (!window.confirm(`¿Eliminar ${selectedIds.size} fotografía(s) seleccionada(s)?`)) return;
+        if (!confirmBulkDelete) {
+            setConfirmBulkDelete(true);
+            setTimeout(() => setConfirmBulkDelete(false), 3500);
+            return;
+        }
         const idsToDelete = Array.from(selectedIds);
         await removeCameraCaptures(idsToDelete);
         setCaptures((prev) => prev.filter((c) => !selectedIds.has(c.captureId)));
         setSelectedIds(new Set());
+        setConfirmBulkDelete(false);
         setIsSelectionMode(false);
     };
 
@@ -523,16 +529,6 @@ export function ContinuousCameraModal({ isOpen, onClose, company, zoneName, onUp
     const handleConfirmAll = async () => {
         const readyList = completedCaptures.map((e) => e.cap);
         if (readyList.length === 0) {
-            alert('Clasifica al menos una fotografía (categoría, elemento y estado) antes de confirmar.');
-            return;
-        }
-
-        if (
-            incompleteCount > 0 &&
-            !window.confirm(
-                `Hay ${incompleteCount} foto(s) pendientes. Se incorporarán las ${readyList.length} clasificadas y las pendientes seguirán guardadas en esta zona. ¿Continuar?`
-            )
-        ) {
             return;
         }
 
@@ -1303,9 +1299,13 @@ export function ContinuousCameraModal({ isOpen, onClose, company, zoneName, onUp
                             <button
                                 type="button"
                                 onClick={handleBulkDeleteSelected}
-                                className="px-2.5 py-1 rounded-lg bg-rose-600/90 hover:bg-rose-600 text-white text-[11px] font-bold inline-flex items-center gap-1"
+                                className={`px-2.5 py-1 rounded-lg text-white text-[11px] font-bold inline-flex items-center gap-1 transition-colors ${
+                                    confirmBulkDelete
+                                        ? 'bg-red-700 ring-2 ring-red-400'
+                                        : 'bg-rose-600/90 hover:bg-rose-600'
+                                }`}
                             >
-                                <Trash2 size={12} /> Borrar
+                                <Trash2 size={12} /> {confirmBulkDelete ? '¿Seguro? Tocar' : 'Borrar'}
                             </button>
                         </div>
                     </div>
