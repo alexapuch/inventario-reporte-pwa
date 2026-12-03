@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import {
     X, Camera, Trash2, Check, AlertCircle, ImagePlus, Loader2,
-    Layers, WifiOff, RotateCcw, ChevronDown, ChevronUp, MessageSquarePlus
+    Layers, WifiOff, RotateCcw, ChevronDown, ChevronUp, MessageSquarePlus, Zap
 } from 'lucide-react';
 import { DEFAULT_CATEGORIES, CATALOG_ITEMS, ITEM_STATUSES, STATUS_LABELS } from '../../data/constants';
 import {
@@ -50,6 +50,12 @@ export function ContinuousCameraModal({ isOpen, onClose, company, zoneName, onUp
     // Última clasificación y recientes en la sesión (para acceso en 1 toque)
     const [lastClassification, setLastClassification] = useState(null);
     const [recentItems, setRecentItems] = useState([]);
+
+    // Incremento 2: Modo Captura Rápida (fijar elemento para múltiples fotos seguidas)
+    const [lockedPreset, setLockedPreset] = useState(null); // { categoryId, name, type }
+    const [lockedSameUnit, setLockedSameUnit] = useState(false);
+    const [isLockPickerOpen, setIsLockPickerOpen] = useState(false);
+    const [lockPickerCat, setLockPickerCat] = useState('equipment');
 
     const [isCommitting, setIsCommitting] = useState(false);
     const [commitProgress, setCommitProgress] = useState({ done: 0, total: 0 });
@@ -218,6 +224,16 @@ export function ContinuousCameraModal({ isOpen, onClose, company, zoneName, onUp
             async (blob) => {
                 if (!blob) return;
                 const dataUrl = await blobToDataUrl(blob);
+                const initialDetection = lockedPreset
+                    ? {
+                          ...createEmptyDetection(),
+                          categoryId: lockedPreset.categoryId,
+                          name: lockedPreset.name,
+                          type: lockedPreset.type || null,
+                          itemStatus: ITEM_STATUSES.GOOD,
+                          sameUnitAsPrevious: lockedSameUnit
+                      }
+                    : createEmptyDetection();
                 const record = {
                     captureId,
                     companyId: company.id,
@@ -228,7 +244,7 @@ export function ContinuousCameraModal({ isOpen, onClose, company, zoneName, onUp
                     dataUrl,
                     status: 'pending_review',
                     uploadedUrl: null,
-                    detections: [createEmptyDetection()]
+                    detections: [initialDetection]
                 };
                 await saveCameraCapture(record);
                 setCaptures((prev) => sortNewestFirst([...prev, record]));
@@ -248,6 +264,16 @@ export function ContinuousCameraModal({ isOpen, onClose, company, zoneName, onUp
             const capturedAt = Date.now();
             const captureSeq = ++captureSeqRef.current;
             const dataUrl = await blobToDataUrl(file);
+            const initialDetection = lockedPreset
+                ? {
+                      ...createEmptyDetection(),
+                      categoryId: lockedPreset.categoryId,
+                      name: lockedPreset.name,
+                      type: lockedPreset.type || null,
+                      itemStatus: ITEM_STATUSES.GOOD,
+                      sameUnitAsPrevious: lockedSameUnit
+                  }
+                : createEmptyDetection();
             const record = {
                 captureId: crypto.randomUUID(),
                 companyId: company.id,
@@ -257,7 +283,7 @@ export function ContinuousCameraModal({ isOpen, onClose, company, zoneName, onUp
                 dataUrl,
                 status: 'pending_review',
                 uploadedUrl: null,
-                detections: [createEmptyDetection()]
+                detections: [initialDetection]
             };
             await saveCameraCapture(record);
             setCaptures((prev) => sortNewestFirst([...prev, record]));
@@ -909,6 +935,149 @@ export function ContinuousCameraModal({ isOpen, onClose, company, zoneName, onUp
                         {cameraReady ? 'En vivo' : '...'}
                     </div>
                 </div>
+            </div>
+
+            {/* Barra compacta de Modo Captura Rápida (Fijar Elemento) */}
+            <div className="bg-slate-950 border-b border-slate-800 px-3 py-2 shrink-0">
+                <div className="flex items-center justify-between gap-2">
+                    {lockedPreset ? (
+                        <div className="flex items-center gap-2 min-w-0 flex-1">
+                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-600 text-white text-xs font-bold truncate">
+                                <Zap size={13} className="shrink-0" />
+                                <span className="truncate">Fijado: {formatClassificationLabel(lockedPreset)}</span>
+                            </span>
+                            <label className="inline-flex items-center gap-1 text-[11px] text-slate-300 shrink-0 cursor-pointer">
+                                <input
+                                    type="checkbox"
+                                    checked={lockedSameUnit}
+                                    onChange={(e) => setLockedSameUnit(e.target.checked)}
+                                    className="rounded border-slate-600 bg-slate-800 text-indigo-500"
+                                />
+                                Mismo eq.
+                            </label>
+                        </div>
+                    ) : (
+                        <button
+                            type="button"
+                            onClick={() => setIsLockPickerOpen((v) => !v)}
+                            className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-300 hover:text-white"
+                        >
+                            <Zap size={14} className="text-indigo-400" />
+                            Captura rápida: <span className="text-indigo-400 underline">Fijar elemento</span>
+                        </button>
+                    )}
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                        {lockedPreset && (
+                            <>
+                                <button
+                                    type="button"
+                                    onClick={() => setIsLockPickerOpen((v) => !v)}
+                                    className="px-2 py-1 rounded-md bg-slate-800 text-[11px] font-semibold text-slate-200 hover:bg-slate-700"
+                                >
+                                    Cambiar
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        setLockedPreset(null);
+                                        setLockedSameUnit(false);
+                                        setIsLockPickerOpen(false);
+                                    }}
+                                    className="p-1 rounded-md bg-slate-800 text-slate-400 hover:text-white"
+                                    title="Desactivar captura rápida"
+                                >
+                                    <X size={14} />
+                                </button>
+                            </>
+                        )}
+                    </div>
+                </div>
+
+                {/* Selector desplegable sin cerrar la cámara */}
+                {isLockPickerOpen && (
+                    <div className="mt-2 p-2.5 rounded-xl bg-slate-900 border border-slate-700 space-y-2">
+                        <div className="flex flex-wrap gap-1.5">
+                            {quickFrequentItems.map((qItem) => (
+                                <button
+                                    key={`lock-${qItem.categoryId}-${qItem.name}-${qItem.type || ''}`}
+                                    type="button"
+                                    onClick={() => {
+                                        setLockedPreset({
+                                            categoryId: qItem.categoryId,
+                                            name: qItem.name,
+                                            type: qItem.type || null
+                                        });
+                                        recordClassificationUsage(qItem.categoryId, qItem.name, qItem.type || null);
+                                        setIsLockPickerOpen(false);
+                                    }}
+                                    className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-indigo-600 border border-slate-700 text-[11px] font-semibold text-slate-200"
+                                >
+                                    {qItem.label}
+                                </button>
+                            ))}
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-1.5">
+                            {DEFAULT_CATEGORIES.map((cat) => (
+                                <button
+                                    key={`lock-cat-${cat.id}`}
+                                    type="button"
+                                    onClick={() => setLockPickerCat(cat.id)}
+                                    className={`py-1 px-2 rounded-lg text-[11px] font-semibold border ${
+                                        lockPickerCat === cat.id
+                                            ? 'bg-blue-600 border-blue-500 text-white'
+                                            : 'bg-slate-800 border-slate-700 text-slate-300'
+                                    }`}
+                                >
+                                    {cat.name}
+                                </button>
+                            ))}
+                        </div>
+
+                        <select
+                            value=""
+                            onChange={(e) => {
+                                const chosen = e.target.value;
+                                if (!chosen) return;
+                                setLockedPreset({ categoryId: lockPickerCat, name: chosen, type: null });
+                                recordClassificationUsage(lockPickerCat, chosen, null);
+                                setIsLockPickerOpen(false);
+                            }}
+                            className="w-full bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white"
+                        >
+                            <option value="">Elegir otro del catálogo...</option>
+                            {(CATALOG_ITEMS[lockPickerCat] || []).map((opt) => (
+                                <option key={`lock-opt-${opt.name}`} value={opt.name}>
+                                    {opt.name}
+                                </option>
+                            ))}
+                        </select>
+
+                        {lockedPreset?.name === 'Extintor' && (
+                            <div className="flex items-center gap-1.5">
+                                <span className="text-[11px] text-slate-400">Subtipo:</span>
+                                {['PQS', 'K', 'CO2'].map((t) => (
+                                    <button
+                                        key={`lock-type-${t}`}
+                                        type="button"
+                                        onClick={() => {
+                                            setLockedPreset((prev) => ({ ...prev, type: t }));
+                                            setIsLockPickerOpen(false);
+                                        }}
+                                        className={`px-2 py-0.5 rounded text-[11px] font-bold border ${
+                                            lockedPreset.type === t
+                                                ? 'bg-indigo-600 border-indigo-400 text-white'
+                                                : 'bg-slate-800 border-slate-700 text-slate-300'
+                                        }`}
+                                    >
+                                        {t}
+                                    </button>
+                                ))}
+                            </div>
+                        )}
+                    </div>
+                )}
             </div>
 
             {/* Lista en vivo: primero pendientes, abajo clasificadas contraídas */}
