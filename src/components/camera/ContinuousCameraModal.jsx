@@ -41,7 +41,13 @@ export function ContinuousCameraModal({ isOpen, onClose, company, zoneName, onUp
     const [captureFeedback, setCaptureFeedback] = useState(false);
 
     const [captures, setCaptures] = useState([]);
+    const capturesRef = useRef([]);
     const [previewCapture, setPreviewCapture] = useState(null);
+    const [commitFeedback, setCommitFeedback] = useState(null); // { type: 'success' | 'error', message: string }
+
+    useEffect(() => {
+        capturesRef.current = captures;
+    }, [captures]);
 
     // Tarjetas expandidas manualmente (las pendientes siempre se muestran expandidas)
     const [expandedIds, setExpandedIds] = useState(() => new Set());
@@ -346,17 +352,14 @@ export function ContinuousCameraModal({ isOpen, onClose, company, zoneName, onUp
     };
 
     const updateCaptureRecord = async (captureId, updater) => {
-        let updatedRecord = null;
-        setCaptures((prev) =>
-            prev.map((c) => {
-                if (c.captureId !== captureId) return c;
-                updatedRecord = updater(c);
-                return updatedRecord;
-            })
-        );
-        if (updatedRecord) {
-            await saveCameraCapture(updatedRecord);
-        }
+        const current = capturesRef.current;
+        const target = current.find((c) => c.captureId === captureId);
+        if (!target) return;
+        const updatedRecord = updater(target);
+        const nextList = current.map((c) => (c.captureId === captureId ? updatedRecord : c));
+        capturesRef.current = nextList;
+        setCaptures(nextList);
+        await saveCameraCapture(updatedRecord);
     };
 
     const handleDetectionChange = async (captureId, detId, patch, trackUsage = false) => {
@@ -449,26 +452,26 @@ export function ContinuousCameraModal({ isOpen, onClose, company, zoneName, onUp
         const idsToUpdate = new Set(selectedIds);
         const updatedRecords = [];
 
-        setCaptures((prev) =>
-            prev.map((c) => {
-                if (!idsToUpdate.has(c.captureId)) return c;
-                const firstDet = c.detections[0] || createEmptyDetection();
-                const updatedDet = {
-                    ...firstDet,
-                    categoryId: preset.categoryId,
-                    name: preset.name,
-                    type: preset.type || null,
-                    itemStatus: firstDet.itemStatus || ITEM_STATUSES.GOOD
-                };
-                const nextCap = {
-                    ...c,
-                    detections: [updatedDet, ...c.detections.slice(1)]
-                };
-                updatedRecords.push(nextCap);
-                return nextCap;
-            })
-        );
+        const nextList = capturesRef.current.map((c) => {
+            if (!idsToUpdate.has(c.captureId)) return c;
+            const firstDet = c.detections[0] || createEmptyDetection();
+            const updatedDet = {
+                ...firstDet,
+                categoryId: preset.categoryId,
+                name: preset.name,
+                type: preset.type || null,
+                itemStatus: firstDet.itemStatus || ITEM_STATUSES.GOOD
+            };
+            const nextCap = {
+                ...c,
+                detections: [updatedDet, ...c.detections.slice(1)]
+            };
+            updatedRecords.push(nextCap);
+            return nextCap;
+        });
 
+        capturesRef.current = nextList;
+        setCaptures(nextList);
         recordClassificationUsage(preset.categoryId, preset.name, preset.type || null);
         await Promise.all(updatedRecords.map((rec) => saveCameraCapture(rec)));
         setBulkCatalogOpen(false);
@@ -479,18 +482,18 @@ export function ContinuousCameraModal({ isOpen, onClose, company, zoneName, onUp
         const idsToUpdate = new Set(selectedIds);
         const updatedRecords = [];
 
-        setCaptures((prev) =>
-            prev.map((c) => {
-                if (!idsToUpdate.has(c.captureId)) return c;
-                const nextCap = {
-                    ...c,
-                    detections: c.detections.map((d) => ({ ...d, itemStatus: newStatus }))
-                };
-                updatedRecords.push(nextCap);
-                return nextCap;
-            })
-        );
+        const nextList = capturesRef.current.map((c) => {
+            if (!idsToUpdate.has(c.captureId)) return c;
+            const nextCap = {
+                ...c,
+                detections: c.detections.map((d) => ({ ...d, itemStatus: newStatus }))
+            };
+            updatedRecords.push(nextCap);
+            return nextCap;
+        });
 
+        capturesRef.current = nextList;
+        setCaptures(nextList);
         await Promise.all(updatedRecords.map((rec) => saveCameraCapture(rec)));
     };
 
@@ -539,9 +542,14 @@ export function ContinuousCameraModal({ isOpen, onClose, company, zoneName, onUp
     const handleConfirmAll = async () => {
         const readyList = completedCaptures.map((e) => e.cap);
         if (readyList.length === 0) {
+            setCommitFeedback({
+                type: 'error',
+                message: 'No hay fotos clasificadas listas para guardar.'
+            });
             return;
         }
 
+        setCommitFeedback(null);
         setIsCommitting(true);
         setCommitProgress({ done: 0, total: readyList.length });
 
@@ -553,10 +561,19 @@ export function ContinuousCameraModal({ isOpen, onClose, company, zoneName, onUp
                 onProgress: (done, total) => setCommitProgress({ done, total })
             });
 
+            if (committedCaptureIds.length === 0) {
+                throw new Error('No se pudo confirmar la subida de las fotografías.');
+            }
+
             if (onMergeChecklists && navigator.onLine) {
-                await onMergeChecklists(company.id, (latestChecklists) =>
-                    mergeUploadedResultsIntoChecklists(latestChecklists, uploadedResults, zoneName)
-                );
+                await Promise.race([
+                    onMergeChecklists(company.id, (latestChecklists) =>
+                        mergeUploadedResultsIntoChecklists(latestChecklists, uploadedResults, zoneName)
+                    ),
+                    new Promise((_, reject) =>
+                        setTimeout(() => reject(new Error('Tiempo agotado al guardar en Firestore. Tus fotos siguen seguras localmente; intenta de nuevo.')), 20000)
+                    )
+                ]);
             } else {
                 await onUpdateCompany({
                     ...company,
@@ -565,14 +582,29 @@ export function ContinuousCameraModal({ isOpen, onClose, company, zoneName, onUp
             }
 
             await removeCameraCaptures(committedCaptureIds);
-            setCaptures((prev) => prev.filter((c) => !committedCaptureIds.includes(c.captureId)));
+            const remaining = capturesRef.current.filter((c) => !committedCaptureIds.includes(c.captureId));
+            capturesRef.current = remaining;
+            setCaptures(remaining);
 
-            if (committedCaptureIds.length === captures.length) {
-                onClose();
+            setCommitFeedback({
+                type: 'success',
+                message: remaining.length === 0
+                    ? `✓ ${committedCaptureIds.length} foto(s) guardadas en el inventario.`
+                    : `✓ ${committedCaptureIds.length} foto(s) guardadas. Quedan ${remaining.length} pendientes por clasificar.`
+            });
+
+            if (remaining.length === 0) {
+                setTimeout(() => {
+                    setCommitFeedback(null);
+                    onClose();
+                }, 650);
             }
         } catch (err) {
             console.error('[ContinuousCameraModal] Error al incorporar capturas:', err);
-            alert('Error al guardar capturas: ' + err.message);
+            setCommitFeedback({
+                type: 'error',
+                message: `No se pudieron guardar: ${err.message}. Tus fotos siguen guardadas en el teléfono para reintentar.`
+            });
         } finally {
             setIsCommitting(false);
         }
@@ -1397,6 +1429,19 @@ export function ContinuousCameraModal({ isOpen, onClose, company, zoneName, onUp
                             </button>
                         ))}
                     </div>
+                </div>
+            )}
+
+            {/* Aviso explícito de éxito o error (sin alert bloqueante) */}
+            {commitFeedback && (
+                <div
+                    className={`px-4 py-2 text-xs font-bold text-center shrink-0 ${
+                        commitFeedback.type === 'success'
+                            ? 'bg-emerald-600 text-white'
+                            : 'bg-rose-600 text-white'
+                    }`}
+                >
+                    {commitFeedback.message}
                 </div>
             )}
 

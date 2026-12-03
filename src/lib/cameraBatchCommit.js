@@ -213,6 +213,9 @@ export async function commitCameraCaptures({
             task.primaryItemId,
             task.primaryPhotoIndex
         );
+        if (!url) {
+            throw new Error(`No se obtuvo URL para la foto ${task.capture.captureId}`);
+        }
         completed++;
         if (onProgress) {
             onProgress(completed, uploadTasks.length);
@@ -223,6 +226,12 @@ export async function commitCameraCaptures({
     const committedCaptureIds = uploadedResults
         .filter((r) => r && r.url)
         .map((r) => r.capture.captureId);
+
+    if (committedCaptureIds.length !== uploadTasks.length) {
+        throw new Error(
+            `Solo se procesaron ${committedCaptureIds.length} de ${uploadTasks.length} fotografías. Intenta nuevamente.`
+        );
+    }
 
     const updatedChecklists = mergeUploadedResultsIntoChecklists(
         existingChecklists,

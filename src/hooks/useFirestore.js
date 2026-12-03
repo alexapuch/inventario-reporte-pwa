@@ -131,18 +131,23 @@ export function useFirestore() {
      * pérdida de datos cuando múltiples dispositivos suben fotos al mismo tiempo.
      */
     const mergeChecklistsTransaction = async (companyId, mergeFn) => {
-        if (!currentUser) return;
+        if (!currentUser) {
+            throw new Error('Sesión no iniciada. Vuelve a iniciar sesión para guardar.');
+        }
         const companyRef = doc(db, 'users', currentUser.uid, 'companies', companyId);
+        let mergedCount = 0;
         await runTransaction(db, async (tx) => {
             const snap = await tx.get(companyRef);
             if (!snap.exists()) {
-                throw new Error('El establecimiento no existe.');
+                throw new Error('El establecimiento no existe en la base de datos.');
             }
             const currentData = snap.data();
             const currentChecklists = Array.isArray(currentData.checklists) ? currentData.checklists : [];
             const nextChecklists = mergeFn(currentChecklists);
+            mergedCount = nextChecklists.length;
             tx.update(companyRef, { checklists: nextChecklists });
         });
+        return mergedCount;
     };
 
     return {
