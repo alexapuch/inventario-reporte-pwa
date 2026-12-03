@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import {
     X, Camera, Trash2, Check, AlertCircle, ImagePlus, Loader2,
-    Layers, WifiOff, RotateCcw, ChevronDown, ChevronUp, MessageSquarePlus, Zap, CheckSquare, Square
+    Layers, WifiOff, RotateCcw, ChevronDown, ChevronUp, MessageSquarePlus, Zap, CheckSquare, Square, RefreshCw
 } from 'lucide-react';
 import { DEFAULT_CATEGORIES, CATALOG_ITEMS, ITEM_STATUSES, STATUS_LABELS } from '../../data/constants';
 import {
@@ -31,6 +31,7 @@ const createEmptyDetection = () => ({
 export function ContinuousCameraModal({ isOpen, onClose, company, zoneName, onUpdateCompany }) {
     const videoRef = useRef(null);
     const canvasRef = useRef(null);
+    const thumbCanvasRef = useRef(null);
     const streamRef = useRef(null);
     const fileInputRef = useRef(null);
     const captureSeqRef = useRef(0);
@@ -105,14 +106,62 @@ export function ContinuousCameraModal({ isOpen, onClose, company, zoneName, onUp
         };
     }, [isOpen, company?.id, zoneName, sortNewestFirst]);
 
-    // Iniciar / detener cámara trasera (compatible iOS Safari)
+    // Iniciar / detener cámara trasera (compatible iOS Safari con auto-recuperación)
     const stopStream = useCallback(() => {
         if (streamRef.current) {
-            streamRef.current.getTracks().forEach((t) => t.stop());
+            streamRef.current.getTracks().forEach((t) => {
+                t.onended = null;
+                t.stop();
+            });
             streamRef.current = null;
+        }
+        if (videoRef.current) {
+            videoRef.current.srcObject = null;
         }
         setCameraReady(false);
     }, []);
+
+    const startCamera = useCallback(async () => {
+        stopStream();
+        setCameraError('');
+
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+            setCameraError('Tu navegador no soporta cámara integrada. Usa el botón "Galería".');
+            return;
+        }
+
+        try {
+            const stream = await navigator.mediaDevices.getUserMedia({
+                video: {
+                    facingMode: { ideal: 'environment' },
+                    width: { ideal: 1920 },
+                    height: { ideal: 1080 }
+                },
+                audio: false
+            });
+
+            streamRef.current = stream;
+
+            // Detectar si iOS Safari termina la pista de video inesperadamente
+            const videoTrack = stream.getVideoTracks()[0];
+            if (videoTrack) {
+                videoTrack.onended = () => {
+                    setCameraReady(false);
+                };
+            }
+
+            if (videoRef.current) {
+                videoRef.current.srcObject = stream;
+                await videoRef.current.play().catch(() => {});
+            }
+            setCameraReady(true);
+        } catch (err) {
+            console.warn('[ContinuousCameraModal] getUserMedia error:', err);
+            setCameraError(
+                'No se pudo abrir la cámara en vivo. Verifica permisos en Safari o usa "Galería".'
+            );
+        }
+    }, [stopStream]);
 
     useEffect(() => {
         if (!isOpen) {
@@ -120,49 +169,24 @@ export function ContinuousCameraModal({ isOpen, onClose, company, zoneName, onUp
             return;
         }
 
-        let cancelled = false;
-        setCameraError('');
-
-        async function startCamera() {
-            if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-                setCameraError('Tu navegador no soporta cámara integrada. Usa el botón "Galería".');
-                return;
-            }
-            try {
-                const stream = await navigator.mediaDevices.getUserMedia({
-                    video: {
-                        facingMode: { ideal: 'environment' },
-                        width: { ideal: 1920 },
-                        height: { ideal: 1080 }
-                    },
-                    audio: false
-                });
-                if (cancelled) {
-                    stream.getTracks().forEach((t) => t.stop());
-                    return;
-                }
-                streamRef.current = stream;
-                if (videoRef.current) {
-                    videoRef.current.srcObject = stream;
-                    await videoRef.current.play().catch(() => {});
-                }
-                setCameraReady(true);
-            } catch (err) {
-                console.warn('[ContinuousCameraModal] getUserMedia error:', err);
-                if (!cancelled) {
-                    setCameraError(
-                        'No se pudo abrir la cámara en vivo. Verifica permisos en Safari o usa "Galería".'
-                    );
-                }
-            }
-        }
-
         startCamera();
+
+        // Reanudar cámara automáticamente si el usuario vuelve a Safari o tras un diálogo
+        const handleVisibility = () => {
+            if (document.visibilityState === 'visible' && isOpen) {
+                const track = streamRef.current?.getVideoTracks?.()[0];
+                if (!track || track.readyState !== 'live' || videoRef.current?.paused) {
+                    startCamera();
+                }
+            }
+        };
+        document.addEventListener('visibilitychange', handleVisibility);
+
         return () => {
-            cancelled = true;
+            document.removeEventListener('visibilitychange', handleVisibility);
             stopStream();
         };
-    }, [isOpen, stopStream]);
+    }, [isOpen, startCamera, stopStream]);
 
     // Elementos frecuentes/recientes calculados de la zona actual + sesión
     const quickFrequentItems = useMemo(
@@ -226,6 +250,19 @@ export function ContinuousCameraModal({ isOpen, onClose, company, zoneName, onUp
             try { navigator.vibrate(20); } catch {}
         }
 
+        // Generar miniatura ligera (240px) para no saturar la memoria gráfica de iOS Safari
+        let thumbDataUrl = null;
+        const thumbCanvas = thumbCanvasRef.current;
+        if (thumbCanvas) {
+            const thumbMax = 240;
+            const ratio = Math.min(thumbMax / w, thumbMax / h, 1);
+            thumbCanvas.width = Math.max(1, Math.round(w * ratio));
+            thumbCanvas.height = Math.max(1, Math.round(h * ratio));
+            const tCtx = thumbCanvas.getContext('2d');
+            tCtx.drawImage(canvas, 0, 0, thumbCanvas.width, thumbCanvas.height);
+            thumbDataUrl = thumbCanvas.toDataURL('image/jpeg', 0.65);
+        }
+
         canvas.toBlob(
             async (blob) => {
                 if (!blob) return;
@@ -247,6 +284,7 @@ export function ContinuousCameraModal({ isOpen, onClose, company, zoneName, onUp
                     createdAt: capturedAt,
                     seq: captureSeq,
                     precompressed: true,
+                    thumbDataUrl,
                     dataUrl,
                     status: 'pending_review',
                     uploadedUrl: null,
@@ -572,7 +610,7 @@ export function ContinuousCameraModal({ isOpen, onClose, company, zoneName, onUp
                         className="w-11 h-11 rounded-lg overflow-hidden bg-slate-950 shrink-0 border border-slate-700"
                     >
                         <img
-                            src={cap.dataUrl}
+                            src={cap.thumbDataUrl || cap.dataUrl}
                             alt={`Foto ${displayNumber}`}
                             className="w-full h-full object-cover"
                         />
@@ -638,7 +676,7 @@ export function ContinuousCameraModal({ isOpen, onClose, company, zoneName, onUp
                         className="w-14 h-14 rounded-lg overflow-hidden bg-slate-950 shrink-0 border border-slate-700"
                     >
                         <img
-                            src={cap.dataUrl}
+                            src={cap.thumbDataUrl || cap.dataUrl}
                             alt={`Captura ${displayNumber}`}
                             className="w-full h-full object-cover"
                         />
@@ -997,6 +1035,7 @@ export function ContinuousCameraModal({ isOpen, onClose, company, zoneName, onUp
                 )}
 
                 <canvas ref={canvasRef} className="hidden" />
+                <canvas ref={thumbCanvasRef} className="hidden" />
                 <input
                     ref={fileInputRef}
                     type="file"
@@ -1028,9 +1067,15 @@ export function ContinuousCameraModal({ isOpen, onClose, company, zoneName, onUp
                         <Camera size={26} className="text-slate-900" />
                     </button>
 
-                    <div className="w-20 text-right text-[11px] font-semibold text-white/80 drop-shadow">
-                        {cameraReady ? 'En vivo' : '...'}
-                    </div>
+                    <button
+                        type="button"
+                        onClick={startCamera}
+                        disabled={isCommitting}
+                        className="pointer-events-auto flex items-center gap-1 px-2.5 py-2 rounded-xl bg-black/60 backdrop-blur text-white text-[11px] font-semibold border border-white/20"
+                        title="Reiniciar cámara si se congela"
+                    >
+                        <RefreshCw size={14} /> Reiniciar
+                    </button>
                 </div>
             </div>
 
