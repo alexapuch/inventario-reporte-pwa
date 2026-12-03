@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import {
     X, Camera, Trash2, Check, AlertCircle, ImagePlus, Loader2,
-    Layers, WifiOff, RotateCcw, ChevronDown, ChevronUp, MessageSquarePlus, Zap
+    Layers, WifiOff, RotateCcw, ChevronDown, ChevronUp, MessageSquarePlus, Zap, CheckSquare, Square
 } from 'lucide-react';
 import { DEFAULT_CATEGORIES, CATALOG_ITEMS, ITEM_STATUSES, STATUS_LABELS } from '../../data/constants';
 import {
@@ -56,6 +56,12 @@ export function ContinuousCameraModal({ isOpen, onClose, company, zoneName, onUp
     const [lockedSameUnit, setLockedSameUnit] = useState(false);
     const [isLockPickerOpen, setIsLockPickerOpen] = useState(false);
     const [lockPickerCat, setLockPickerCat] = useState('equipment');
+
+    // Incremento 3: Modo Selección Múltiple (clasificación masiva)
+    const [isSelectionMode, setIsSelectionMode] = useState(false);
+    const [selectedIds, setSelectedIds] = useState(() => new Set());
+    const [bulkCat, setBulkCat] = useState('signage');
+    const [bulkCatalogOpen, setBulkCatalogOpen] = useState(false);
 
     const [isCommitting, setIsCommitting] = useState(false);
     const [commitProgress, setCommitProgress] = useState({ done: 0, total: 0 });
@@ -379,6 +385,76 @@ export function ContinuousCameraModal({ isOpen, onClose, company, zoneName, onUp
         });
     };
 
+    // Incremento 3: Acciones de selección múltiple (sin afectar fotos no seleccionadas)
+    const toggleSelectCapture = (captureId) => {
+        setSelectedIds((prev) => {
+            const next = new Set(prev);
+            if (next.has(captureId)) next.delete(captureId);
+            else next.add(captureId);
+            return next;
+        });
+    };
+
+    const handleBulkAssignClassification = async (preset) => {
+        if (selectedIds.size === 0) return;
+        const idsToUpdate = new Set(selectedIds);
+        const updatedRecords = [];
+
+        setCaptures((prev) =>
+            prev.map((c) => {
+                if (!idsToUpdate.has(c.captureId)) return c;
+                const firstDet = c.detections[0] || createEmptyDetection();
+                const updatedDet = {
+                    ...firstDet,
+                    categoryId: preset.categoryId,
+                    name: preset.name,
+                    type: preset.type || null,
+                    itemStatus: firstDet.itemStatus || ITEM_STATUSES.GOOD
+                };
+                const nextCap = {
+                    ...c,
+                    detections: [updatedDet, ...c.detections.slice(1)]
+                };
+                updatedRecords.push(nextCap);
+                return nextCap;
+            })
+        );
+
+        recordClassificationUsage(preset.categoryId, preset.name, preset.type || null);
+        await Promise.all(updatedRecords.map((rec) => saveCameraCapture(rec)));
+        setBulkCatalogOpen(false);
+    };
+
+    const handleBulkAssignStatus = async (newStatus) => {
+        if (selectedIds.size === 0) return;
+        const idsToUpdate = new Set(selectedIds);
+        const updatedRecords = [];
+
+        setCaptures((prev) =>
+            prev.map((c) => {
+                if (!idsToUpdate.has(c.captureId)) return c;
+                const nextCap = {
+                    ...c,
+                    detections: c.detections.map((d) => ({ ...d, itemStatus: newStatus }))
+                };
+                updatedRecords.push(nextCap);
+                return nextCap;
+            })
+        );
+
+        await Promise.all(updatedRecords.map((rec) => saveCameraCapture(rec)));
+    };
+
+    const handleBulkDeleteSelected = async () => {
+        if (selectedIds.size === 0) return;
+        if (!window.confirm(`¿Eliminar ${selectedIds.size} fotografía(s) seleccionada(s)?`)) return;
+        const idsToDelete = Array.from(selectedIds);
+        await removeCameraCaptures(idsToDelete);
+        setCaptures((prev) => prev.filter((c) => !selectedIds.has(c.captureId)));
+        setSelectedIds(new Set());
+        setIsSelectionMode(false);
+    };
+
     // Priorizar pendientes arriba (última tomada primero) y completadas (contraídas) abajo
     const { pendingCaptures, completedCaptures } = useMemo(() => {
         // Calcular número cronológico real (1 = primera foto tomada)
@@ -456,9 +532,10 @@ export function ContinuousCameraModal({ isOpen, onClose, company, zoneName, onUp
 
     const renderCaptureCard = ({ cap, displayNumber }) => {
         const complete = isCaptureComplete(cap);
-        const isExpanded = !complete || expandedIds.has(cap.captureId);
+        const isSelected = selectedIds.has(cap.captureId);
+        const isExpanded = !isSelectionMode && (!complete || expandedIds.has(cap.captureId));
 
-        // Tarjeta contraída para fotos completamente clasificadas
+        // Tarjeta contraída (o en modo selección múltiple)
         if (!isExpanded) {
             const firstDet = cap.detections[0];
             const extraCount = cap.detections.length - 1;
@@ -467,9 +544,25 @@ export function ContinuousCameraModal({ isOpen, onClose, company, zoneName, onUp
             return (
                 <div
                     key={cap.captureId}
-                    onClick={() => toggleExpandCard(cap.captureId)}
-                    className="flex items-center gap-3 p-2.5 rounded-xl border border-emerald-500/40 bg-slate-800/70 active:bg-slate-800 cursor-pointer"
+                    onClick={() =>
+                        isSelectionMode
+                            ? toggleSelectCapture(cap.captureId)
+                            : toggleExpandCard(cap.captureId)
+                    }
+                    className={`flex items-center gap-3 p-2.5 rounded-xl border cursor-pointer transition-colors ${
+                        isSelectionMode && isSelected
+                            ? 'border-blue-500 bg-blue-950/40'
+                            : complete
+                                ? 'border-emerald-500/40 bg-slate-800/70 active:bg-slate-800'
+                                : 'border-amber-500/40 bg-slate-800/90 active:bg-slate-800'
+                    }`}
                 >
+                    {isSelectionMode && (
+                        <div className="shrink-0 text-blue-400">
+                            {isSelected ? <CheckSquare size={20} /> : <Square size={20} className="text-slate-500" />}
+                        </div>
+                    )}
+
                     <button
                         type="button"
                         onClick={(e) => {
@@ -488,7 +581,7 @@ export function ContinuousCameraModal({ isOpen, onClose, company, zoneName, onUp
                     <div className="flex-1 min-w-0">
                         <div className="flex items-center gap-1.5">
                             <span className="text-xs font-bold text-white truncate">
-                                #{displayNumber} · {formatClassificationLabel(firstDet)}
+                                #{displayNumber} · {firstDet?.name ? formatClassificationLabel(firstDet) : 'Sin clasificar'}
                             </span>
                             {extraCount > 0 && (
                                 <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-blue-500/20 text-blue-300 shrink-0">
@@ -499,14 +592,16 @@ export function ContinuousCameraModal({ isOpen, onClose, company, zoneName, onUp
                         <div className="flex items-center gap-2 mt-0.5">
                             <span
                                 className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${
-                                    firstDet?.itemStatus === ITEM_STATUSES.GOOD
-                                        ? 'bg-emerald-500/20 text-emerald-300'
-                                        : firstDet?.itemStatus === ITEM_STATUSES.REGULAR
-                                            ? 'bg-amber-500/20 text-amber-300'
-                                            : 'bg-rose-500/20 text-rose-300'
+                                    !complete
+                                        ? 'bg-amber-500/20 text-amber-300'
+                                        : firstDet?.itemStatus === ITEM_STATUSES.GOOD
+                                            ? 'bg-emerald-500/20 text-emerald-300'
+                                            : firstDet?.itemStatus === ITEM_STATUSES.REGULAR
+                                                ? 'bg-amber-500/20 text-amber-300'
+                                                : 'bg-rose-500/20 text-rose-300'
                                 }`}
                             >
-                                {statusObj?.label || 'Listo'}
+                                {complete ? (statusObj?.label || 'Listo') : 'Pendiente'}
                             </span>
                             {firstDet?.sameUnitAsPrevious && (
                                 <span className="text-[10px] text-slate-400">Mismo equipo</span>
@@ -519,9 +614,11 @@ export function ContinuousCameraModal({ isOpen, onClose, company, zoneName, onUp
                         </div>
                     </div>
 
-                    <div className="flex items-center gap-1 shrink-0">
-                        <ChevronDown size={18} className="text-slate-400" />
-                    </div>
+                    {!isSelectionMode && (
+                        <div className="flex items-center gap-1 shrink-0">
+                            <ChevronDown size={18} className="text-slate-400" />
+                        </div>
+                    )}
                 </div>
             );
         }
@@ -1080,6 +1177,47 @@ export function ContinuousCameraModal({ isOpen, onClose, company, zoneName, onUp
                 )}
             </div>
 
+            {/* Barra de selección múltiple (Incremento 3) */}
+            {captures.length > 0 && (
+                <div className="bg-slate-900 border-b border-slate-800 px-3 py-1.5 flex items-center justify-between gap-2 shrink-0">
+                    <button
+                        type="button"
+                        onClick={() => {
+                            setIsSelectionMode((v) => !v);
+                            setSelectedIds(new Set());
+                            setBulkCatalogOpen(false);
+                        }}
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors ${
+                            isSelectionMode
+                                ? 'bg-blue-600 text-white'
+                                : 'bg-slate-800 text-slate-300 hover:text-white'
+                        }`}
+                    >
+                        <CheckSquare size={14} />
+                        {isSelectionMode ? `Selección (${selectedIds.size})` : 'Selección múltiple'}
+                    </button>
+
+                    {isSelectionMode && (
+                        <div className="flex items-center gap-2">
+                            <button
+                                type="button"
+                                onClick={() => setSelectedIds(new Set(captures.map((c) => c.captureId)))}
+                                className="text-[11px] font-semibold text-blue-400 hover:text-blue-300"
+                            >
+                                Todas
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => setSelectedIds(new Set())}
+                                className="text-[11px] font-semibold text-slate-400 hover:text-slate-200"
+                            >
+                                Ninguna
+                            </button>
+                        </div>
+                    )}
+                </div>
+            )}
+
             {/* Lista en vivo: primero pendientes, abajo clasificadas contraídas */}
             <div className="flex-1 overflow-y-auto bg-slate-900 px-3 py-3 space-y-2.5">
                 {captures.length === 0 ? (
@@ -1101,6 +1239,105 @@ export function ContinuousCameraModal({ isOpen, onClose, company, zoneName, onUp
                     </>
                 )}
             </div>
+
+            {/* Panel de acciones masivas cuando hay fotos seleccionadas */}
+            {isSelectionMode && selectedIds.size > 0 && (
+                <div className="bg-slate-950 border-t border-blue-500/40 px-3 py-2.5 space-y-2 shrink-0">
+                    <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-blue-300">
+                            Aplicar a {selectedIds.size} foto(s):
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                            <button
+                                type="button"
+                                onClick={() => setBulkCatalogOpen((v) => !v)}
+                                className="px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-[11px] font-bold"
+                            >
+                                {bulkCatalogOpen ? 'Ocultar catálogo' : 'Elegir elemento'}
+                            </button>
+                            <button
+                                type="button"
+                                onClick={handleBulkDeleteSelected}
+                                className="px-2.5 py-1 rounded-lg bg-rose-600/90 hover:bg-rose-600 text-white text-[11px] font-bold inline-flex items-center gap-1"
+                            >
+                                <Trash2 size={12} /> Borrar
+                            </button>
+                        </div>
+                    </div>
+
+                    {/* Chips rápidos para asignación masiva */}
+                    <div className="flex flex-wrap gap-1.5">
+                        {quickFrequentItems.map((qItem) => (
+                            <button
+                                key={`bulk-${qItem.categoryId}-${qItem.name}-${qItem.type || ''}`}
+                                type="button"
+                                onClick={() => handleBulkAssignClassification(qItem)}
+                                className="px-2 py-1 rounded-lg bg-slate-800 hover:bg-blue-600 border border-slate-700 text-[11px] font-semibold text-slate-200"
+                            >
+                                {qItem.label}
+                            </button>
+                        ))}
+                    </div>
+
+                    {bulkCatalogOpen && (
+                        <div className="p-2 rounded-lg bg-slate-900 border border-slate-700 space-y-1.5">
+                            <div className="grid grid-cols-2 gap-1.5">
+                                {DEFAULT_CATEGORIES.map((cat) => (
+                                    <button
+                                        key={`bulk-cat-${cat.id}`}
+                                        type="button"
+                                        onClick={() => setBulkCat(cat.id)}
+                                        className={`py-1 rounded text-[11px] font-semibold border ${
+                                            bulkCat === cat.id
+                                                ? 'bg-blue-600 border-blue-500 text-white'
+                                                : 'bg-slate-800 border-slate-700 text-slate-300'
+                                        }`}
+                                    >
+                                        {cat.name}
+                                    </button>
+                                ))}
+                            </div>
+                            <select
+                                value=""
+                                onChange={(e) => {
+                                    if (!e.target.value) return;
+                                    handleBulkAssignClassification({
+                                        categoryId: bulkCat,
+                                        name: e.target.value,
+                                        type: null
+                                    });
+                                }}
+                                className="w-full bg-slate-800 border border-slate-700 rounded-lg px-2 py-1.5 text-xs text-white"
+                            >
+                                <option value="">Selecciona del catálogo...</option>
+                                {(CATALOG_ITEMS[bulkCat] || []).map((opt) => (
+                                    <option key={`bulk-opt-${opt.name}`} value={opt.name}>
+                                        {opt.name}
+                                    </option>
+                                ))}
+                            </select>
+                        </div>
+                    )}
+
+                    {/* Estado común en lote */}
+                    <div className="grid grid-cols-3 gap-1.5">
+                        {[
+                            { id: ITEM_STATUSES.GOOD, cls: 'bg-emerald-600/90 hover:bg-emerald-600 text-white' },
+                            { id: ITEM_STATUSES.REGULAR, cls: 'bg-amber-600/90 hover:bg-amber-600 text-white' },
+                            { id: ITEM_STATUSES.BAD, cls: 'bg-rose-600/90 hover:bg-rose-600 text-white' }
+                        ].map((st) => (
+                            <button
+                                key={`bulk-st-${st.id}`}
+                                type="button"
+                                onClick={() => handleBulkAssignStatus(st.id)}
+                                className={`py-1.5 rounded-lg text-[11px] font-bold ${st.cls}`}
+                            >
+                                Estado: {STATUS_LABELS[st.id].label}
+                            </button>
+                        ))}
+                    </div>
+                </div>
+            )}
 
             {/* Footer con safe-area iOS */}
             <footer
