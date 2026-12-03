@@ -31,6 +31,7 @@ function AuthenticatedApp() {
     addCompany,
     deleteCompany,
     updateCompany,
+    mergeChecklistsTransaction,
     moveCompany,
     restoreCompany,
     permanentlyDeleteCompany,
@@ -264,6 +265,7 @@ function AuthenticatedApp() {
             <ChecklistView
               company={activeCompany}
               onUpdateCompany={updateCompany}
+              onMergeChecklists={mergeChecklistsTransaction}
               onViewReport={() => setViewMode('report')}
               onViewSummary={() => setViewMode('summary')}
               onViewGroupedSummary={() => setViewMode('groupedSummary')}

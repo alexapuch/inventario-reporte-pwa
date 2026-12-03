@@ -95,90 +95,17 @@ async function uploadSingleCapture(capture, targetItemId, photoIndex) {
 }
 
 /**
- * Procesa en paralelo todas las capturas clasificadas y las fusiona en company.checklists[]
- * respetando exactamente el esquema existente consumido por pdfGenerator.js y las tablas.
+ * Fusiona resultados ya subidos sobre cualquier arreglo de checklists (fresco desde transacción Firestore).
  */
-export async function commitCameraCaptures({
-    captures,
-    existingChecklists,
-    zoneName,
-    onProgress
-}) {
-    const validCaptures = captures.filter(
-        (c) => Array.isArray(c.detections) && c.detections.some((d) => d.categoryId && d.name)
-    );
-
-    if (validCaptures.length === 0) {
-        return { updatedChecklists: existingChecklists, committedCaptureIds: [] };
-    }
-
-    const nextChecklists = existingChecklists.map((item) => ({
+export function mergeUploadedResultsIntoChecklists(existingChecklists, uploadedResults, zoneName) {
+    const nextChecklists = (existingChecklists || []).map((item) => ({
         ...item,
         photos: Array.isArray(item.photos) ? [...item.photos] : []
     }));
 
-    // 1. Preparar/resolver los ítems destino en nextChecklists ANTES de subir
-    //    para tener targetItemId y photoIndex exactos (compatible con savePendingUpload).
-    const uploadTasks = [];
-    let lastTouchedItemIdByKey = {};
-
-    for (const capture of validCaptures) {
-        const validDetections = capture.detections.filter((d) => d.categoryId && d.name);
-        if (validDetections.length === 0) continue;
-
-        const firstDet = validDetections[0];
-        const statusVal = firstDet.itemStatus || ITEM_STATUSES.GOOD;
-        const typeVal = firstDet.type || null;
-
-        // Determinar el itemId primario para la ruta de Storage
-        const matchKey = `${zoneName}|${firstDet.name}|${statusVal}|${typeVal || ''}`;
-        let primaryIdx = nextChecklists.findIndex(
-            (i) =>
-                i.location === zoneName &&
-                i.name === firstDet.name &&
-                i.status === statusVal &&
-                (i.type || null) === typeVal
-        );
-
-        let primaryItemId;
-        if (primaryIdx !== -1) {
-            primaryItemId = nextChecklists[primaryIdx].id;
-        } else {
-            primaryItemId = lastTouchedItemIdByKey[matchKey] || crypto.randomUUID();
-        }
-
-        const primaryPhotoIndex =
-            primaryIdx !== -1 ? nextChecklists[primaryIdx].photos.length : 0;
-
-        uploadTasks.push({
-            capture,
-            validDetections,
-            primaryItemId,
-            primaryPhotoIndex
-        });
-    }
-
-    // 2. Subir fotos simultáneamente (concurrencia: 3)
-    let completed = 0;
-    const uploadedResults = await runWithConcurrency(uploadTasks, 3, async (task) => {
-        const url = await uploadSingleCapture(
-            task.capture,
-            task.primaryItemId,
-            task.primaryPhotoIndex
-        );
-        completed++;
-        if (onProgress) {
-            onProgress(completed, uploadTasks.length);
-        }
-        return { ...task, url };
-    });
-
-    // 3. Fusionar resultados en nextChecklists respetando el esquema existente
-    const committedCaptureIds = [];
-
     for (const res of uploadedResults) {
         if (!res || !res.url) continue;
-        const { capture, validDetections, url } = res;
+        const { validDetections, url } = res;
 
         for (const det of validDetections) {
             const statusVal = det.itemStatus || ITEM_STATUSES.GOOD;
@@ -195,7 +122,6 @@ export async function commitCameraCaptures({
 
             if (existingIdx !== -1) {
                 const target = nextChecklists[existingIdx];
-                // Idempotencia: evitar duplicar la misma URL en photos[]
                 if (!target.photos.includes(url)) {
                     target.photos.push(url);
                     if (!det.sameUnitAsPrevious) {
@@ -221,12 +147,92 @@ export async function commitCameraCaptures({
                 });
             }
         }
-
-        committedCaptureIds.push(capture.captureId);
     }
 
+    return nextChecklists;
+}
+
+/**
+ * Sube las capturas en paralelo y devuelve tanto los resultados subidos (para transacción atómica)
+ * como updatedChecklists (respaldo).
+ */
+export async function commitCameraCaptures({
+    captures,
+    existingChecklists,
+    zoneName,
+    onProgress
+}) {
+    const validCaptures = captures.filter(
+        (c) => Array.isArray(c.detections) && c.detections.some((d) => d.categoryId && d.name)
+    );
+
+    if (validCaptures.length === 0) {
+        return { updatedChecklists: existingChecklists, uploadedResults: [], committedCaptureIds: [] };
+    }
+
+    const nextChecklists = existingChecklists.map((item) => ({
+        ...item,
+        photos: Array.isArray(item.photos) ? [...item.photos] : []
+    }));
+
+    const uploadTasks = [];
+
+    for (const capture of validCaptures) {
+        const validDetections = capture.detections.filter((d) => d.categoryId && d.name);
+        if (validDetections.length === 0) continue;
+
+        const firstDet = validDetections[0];
+        const statusVal = firstDet.itemStatus || ITEM_STATUSES.GOOD;
+        const typeVal = firstDet.type || null;
+
+        const primaryIdx = nextChecklists.findIndex(
+            (i) =>
+                i.location === zoneName &&
+                i.name === firstDet.name &&
+                i.status === statusVal &&
+                (i.type || null) === typeVal
+        );
+
+        const primaryItemId =
+            primaryIdx !== -1 ? nextChecklists[primaryIdx].id : crypto.randomUUID();
+        const primaryPhotoIndex =
+            primaryIdx !== -1 ? nextChecklists[primaryIdx].photos.length : 0;
+
+        uploadTasks.push({
+            capture,
+            validDetections,
+            primaryItemId,
+            primaryPhotoIndex
+        });
+    }
+
+    let completed = 0;
+    const uploadedResults = await runWithConcurrency(uploadTasks, 3, async (task) => {
+        const url = await uploadSingleCapture(
+            task.capture,
+            task.primaryItemId,
+            task.primaryPhotoIndex
+        );
+        completed++;
+        if (onProgress) {
+            onProgress(completed, uploadTasks.length);
+        }
+        return { ...task, url };
+    });
+
+    const committedCaptureIds = uploadedResults
+        .filter((r) => r && r.url)
+        .map((r) => r.capture.captureId);
+
+    const updatedChecklists = mergeUploadedResultsIntoChecklists(
+        existingChecklists,
+        uploadedResults,
+        zoneName
+    );
+
     return {
-        updatedChecklists: nextChecklists,
+        updatedChecklists,
+        uploadedResults,
         committedCaptureIds
     };
 }

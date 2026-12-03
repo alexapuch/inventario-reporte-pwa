@@ -11,7 +11,7 @@ import {
     removeCameraCapture,
     removeCameraCaptures
 } from '../../lib/cameraQueueStorage';
-import { commitCameraCaptures } from '../../lib/cameraBatchCommit';
+import { commitCameraCaptures, mergeUploadedResultsIntoChecklists } from '../../lib/cameraBatchCommit';
 import {
     formatClassificationLabel,
     isCaptureComplete,
@@ -28,7 +28,7 @@ const createEmptyDetection = () => ({
     sameUnitAsPrevious: false
 });
 
-export function ContinuousCameraModal({ isOpen, onClose, company, zoneName, onUpdateCompany }) {
+export function ContinuousCameraModal({ isOpen, onClose, company, zoneName, onUpdateCompany, onMergeChecklists }) {
     const videoRef = useRef(null);
     const canvasRef = useRef(null);
     const thumbCanvasRef = useRef(null);
@@ -48,8 +48,15 @@ export function ContinuousCameraModal({ isOpen, onClose, company, zoneName, onUp
     // Desplegable de observación por detección
     const [openNotesIds, setOpenNotesIds] = useState(() => new Set());
 
-    // Última clasificación y recientes en la sesión (para acceso en 1 toque)
-    const [lastClassification, setLastClassification] = useState(null);
+    // Última clasificación persistida entre zonas (para acceso en 1 toque)
+    const [lastClassification, setLastClassification] = useState(() => {
+        try {
+            const raw = localStorage.getItem('smart_camera_last_classification');
+            return raw ? JSON.parse(raw) : null;
+        } catch {
+            return null;
+        }
+    });
     const [recentItems, setRecentItems] = useState([]);
 
     // Incremento 2: Modo Captura Rápida (fijar elemento para múltiples fotos seguidas)
@@ -205,6 +212,9 @@ export function ContinuousCameraModal({ isOpen, onClose, company, zoneName, onUp
         if (!categoryId || !name) return;
         const entry = { categoryId, name, type: type || null };
         setLastClassification(entry);
+        try {
+            localStorage.setItem('smart_camera_last_classification', JSON.stringify(entry));
+        } catch {}
         setRecentItems((prev) => {
             const filtered = prev.filter(
                 (i) => !(i.categoryId === entry.categoryId && i.name === entry.name && i.type === entry.type)
@@ -536,17 +546,23 @@ export function ContinuousCameraModal({ isOpen, onClose, company, zoneName, onUp
         setCommitProgress({ done: 0, total: readyList.length });
 
         try {
-            const { updatedChecklists, committedCaptureIds } = await commitCameraCaptures({
+            const { updatedChecklists, uploadedResults, committedCaptureIds } = await commitCameraCaptures({
                 captures: readyList,
                 existingChecklists: company.checklists || [],
                 zoneName,
                 onProgress: (done, total) => setCommitProgress({ done, total })
             });
 
-            await onUpdateCompany({
-                ...company,
-                checklists: updatedChecklists
-            });
+            if (onMergeChecklists && navigator.onLine) {
+                await onMergeChecklists(company.id, (latestChecklists) =>
+                    mergeUploadedResultsIntoChecklists(latestChecklists, uploadedResults, zoneName)
+                );
+            } else {
+                await onUpdateCompany({
+                    ...company,
+                    checklists: updatedChecklists
+                });
+            }
 
             await removeCameraCaptures(committedCaptureIds);
             setCaptures((prev) => prev.filter((c) => !committedCaptureIds.includes(c.captureId)));

@@ -84,7 +84,7 @@ const ZoneSizeIndicator = ({ urls }) => {
     return <span className="text-[11px] text-slate-400 font-medium tracking-wide">TOTAL NUBE: {sizeMB} MB</span>;
 };
 
-export function ChecklistView({ company, onUpdateCompany, onViewReport, onViewSummary, onViewGroupedSummary, onViewVisualSummary, onViewSketch }) {
+export function ChecklistView({ company, onUpdateCompany, onMergeChecklists, onViewReport, onViewSummary, onViewGroupedSummary, onViewVisualSummary, onViewSketch }) {
     const [selectedZone, setSelectedZone] = useState(null);
     const [isAddItemModalOpen, setIsAddItemModalOpen] = useState(false);
     const [isSmartCameraOpen, setIsSmartCameraOpen] = useState(false);
@@ -904,6 +904,7 @@ export function ChecklistView({ company, onUpdateCompany, onViewReport, onViewSu
                 company={company}
                 zoneName={selectedZone}
                 onUpdateCompany={onUpdateCompany}
+                onMergeChecklists={onMergeChecklists}
             />
 
             {/* Reuse existing Modal logic but styled? The Modal component uses standard classes so it should be fine if Modal.jsx is clean. */}

@@ -7,6 +7,7 @@ import {
     deleteDoc,
     doc,
     updateDoc,
+    runTransaction,
     serverTimestamp,
     orderBy
 } from 'firebase/firestore';
@@ -125,6 +126,25 @@ export function useFirestore() {
         }
     };
 
+    /**
+     * Actualiza checklists de forma atómica usando runTransaction para evitar
+     * pérdida de datos cuando múltiples dispositivos suben fotos al mismo tiempo.
+     */
+    const mergeChecklistsTransaction = async (companyId, mergeFn) => {
+        if (!currentUser) return;
+        const companyRef = doc(db, 'users', currentUser.uid, 'companies', companyId);
+        await runTransaction(db, async (tx) => {
+            const snap = await tx.get(companyRef);
+            if (!snap.exists()) {
+                throw new Error('El establecimiento no existe.');
+            }
+            const currentData = snap.data();
+            const currentChecklists = Array.isArray(currentData.checklists) ? currentData.checklists : [];
+            const nextChecklists = mergeFn(currentChecklists);
+            tx.update(companyRef, { checklists: nextChecklists });
+        });
+    };
+
     return {
         companies: companies.filter(c => !c.deletedAt), // Return only active companies by default
         trash: companies.filter(c => c.deletedAt), // Return deleted companies
@@ -133,6 +153,7 @@ export function useFirestore() {
         addCompany,
         deleteCompany,
         updateCompany,
+        mergeChecklistsTransaction,
         moveCompany,
         restoreCompany,
         permanentlyDeleteCompany

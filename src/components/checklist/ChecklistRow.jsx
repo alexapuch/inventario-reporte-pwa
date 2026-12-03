@@ -203,7 +203,9 @@ export function ChecklistRow({ item, onUpdate, onDelete, onMovePhoto }) {
                                                 <img
                                                     src={displayUrl}
                                                     alt={`Foto ${idx + 1}`}
-                                                    className="w-full h-full object-cover"
+                                                    loading="lazy"
+                                                    decoding="async"
+                                                    className="w-full h-full object-cover bg-slate-200 dark:bg-slate-700"
                                                 />
                                             </button>
                                             <button

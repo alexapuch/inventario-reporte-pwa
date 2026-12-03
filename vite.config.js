@@ -96,6 +96,12 @@ export default defineConfig({
   build: {
     rollupOptions: {
       output: {
+        manualChunks: {
+          firebase: ['firebase/app', 'firebase/auth', 'firebase/firestore', 'firebase/storage', 'firebase/functions'],
+          pdf: ['jspdf', 'html2canvas', 'html2pdf.js'],
+          excel: ['exceljs', 'file-saver'],
+          heic: ['heic2any']
+        },
         entryFileNames: `assets/[name].[hash].js`,
         chunkFileNames: `assets/[name].[hash].js`,
         assetFileNames: `assets/[name].[hash].[ext]`
