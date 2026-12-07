@@ -420,16 +420,7 @@ export const generateClientSidePDF = async (company, checklists, onProgress, qua
         .filter(z => z !== 'CAMBIOS A REALIZAR') // EXCLUDE Special Zone from main loop
         .sort();
 
-    for (let zIndex = 0; zIndex < uniqueZones.length; zIndex++) {
-        const zone = uniqueZones[zIndex];
-        onProgress(`Procesando Zona ${zIndex + 1}/${uniqueZones.length}: ${zone}`);
-
-        // FILTER: Only items with photos (Except Special Zone which is handled at end)
-        const zoneItems = checklists.filter(i => i.location === zone && (i.photos && i.photos.length > 0));
-
-        // Skip Zone if empty after filter
-        if (zoneItems.length === 0) continue;
-
+    const renderZoneSection = async (zone, zoneItems) => {
         doc.addPage();
         currentY = MARGIN; // Reset logic handles header
         addHeader(zone);
@@ -599,94 +590,24 @@ export const generateClientSidePDF = async (company, checklists, onProgress, qua
             // Spacer
             currentY += 15;
         }
+    };
+
+    for (let zIndex = 0; zIndex < uniqueZones.length; zIndex++) {
+        const zone = uniqueZones[zIndex];
+        onProgress(`Procesando Zona ${zIndex + 1}/${uniqueZones.length}: ${zone}`);
+
+        const zoneItems = checklists.filter(i => i.location === zone && (i.photos && i.photos.length > 0));
+        if (zoneItems.length === 0) continue;
+
+        await renderZoneSection(zone, zoneItems);
     }
 
-    // --- 4. CAMBIOS A REALIZAR (Special Zone - Last Page) ---
+    // --- 4. CAMBIOS A REALIZAR (Special Zone - Last Page, mismo formato profesional) ---
     const changeItems = checklists.filter(i => i.location === 'CAMBIOS A REALIZAR');
 
     if (changeItems.length > 0) {
-        doc.addPage();
         onProgress("Generando sección: CAMBIOS A REALIZAR...");
-
-        currentY = MARGIN;
-
-        // Special Header
-        doc.setFontSize(16);
-        doc.setTextColor(185, 28, 28); // Red-700
-        doc.setFont('helvetica', 'bold');
-        doc.text("CAMBIOS A REALIZAR", PAGE_WIDTH / 2, currentY, { align: 'center' });
-
-        currentY += 10;
-
-        // Draw Red Line
-        doc.setDrawColor(185, 28, 28);
-        doc.setLineWidth(1);
-        doc.line(MARGIN, currentY, PAGE_WIDTH - MARGIN, currentY);
-
-        currentY += 15;
-
-        for (let i = 0; i < changeItems.length; i++) {
-            const item = changeItems[i];
-            const photos = (item.photos || []).filter(Boolean);
-
-            // Check Page Break
-            if (checkPageBreak(100)) {
-                doc.setTextColor(185, 28, 28);
-                doc.setFontSize(14);
-                doc.text("CAMBIOS A REALIZAR (CONT.)", PAGE_WIDTH / 2, MARGIN, { align: 'center' });
-                currentY += 15;
-            }
-
-            // Item Title
-            doc.setFontSize(12);
-            doc.setTextColor(0);
-            doc.setFont('helvetica', 'bold');
-            doc.text(`${item.name.toUpperCase()}`, MARGIN, currentY);
-
-            currentY += 8;
-
-            // Notes (if any)
-            if (item.notes) {
-                doc.setFontSize(10);
-                doc.setFont('helvetica', 'normal');
-                const noteLines = doc.splitTextToSize(item.notes, CONTENT_WIDTH);
-                doc.text(noteLines, MARGIN, currentY);
-                currentY += (noteLines.length * 5) + 5;
-            }
-
-            // Photos
-            if (photos.length > 0) {
-                const photoH = 100; // Large
-                const photoW = 150; // Large
-                const xPos = (PAGE_WIDTH - photoW) / 2;
-
-                for (const photoUrl of photos) {
-                    if (checkPageBreak(photoH + 10)) {
-                        doc.text("CAMBIOS A REALIZAR (CONT.)", PAGE_WIDTH / 2, MARGIN, { align: 'center' });
-                        currentY += 15;
-                    }
-
-                    const base64 = await loadImageWithCompression(photoUrl, 'JPEG', settings.quality, settings.maxSide);
-                    if (base64) {
-                        doc.addImage(base64, 'JPEG', xPos, currentY, photoW, photoH, undefined, 'FAST');
-                        // Border
-                        doc.setDrawColor(200);
-                        doc.rect(xPos, currentY, photoW, photoH);
-                        currentY += photoH + 10;
-                    }
-                }
-            } else {
-                currentY += 10;
-            }
-
-            // Divider between changes
-            if (i < changeItems.length - 1) {
-                doc.setDrawColor(230);
-                doc.setLineWidth(0.5);
-                doc.line(MARGIN, currentY, PAGE_WIDTH - MARGIN, currentY);
-                currentY += 10;
-            }
-        }
+        await renderZoneSection('CAMBIOS A REALIZAR', changeItems);
     }
 
     onProgress("Finalizando PDF...");
