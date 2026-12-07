@@ -860,7 +860,7 @@ export function ContinuousCameraModal({ isOpen, onClose, company, zoneName, onUp
                                                 })
                                             }
                                             placeholder="Escribe la observación que aparecerá en el PDF..."
-                                            className="w-full bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-2 text-xs text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                                            className="w-full bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-2 text-[16px] sm:text-xs text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
                                         />
                                         <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer">
                                             <input
@@ -961,7 +961,7 @@ export function ContinuousCameraModal({ isOpen, onClose, company, zoneName, onUp
                                                 true
                                             )
                                         }
-                                        className="w-full bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-2 text-xs text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                                        className="w-full bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-2 text-[16px] sm:text-xs text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
                                     >
                                         <option value="">Selecciona del catálogo...</option>
                                         {catalogOptions.map((opt) => (
@@ -1090,7 +1090,7 @@ export function ContinuousCameraModal({ isOpen, onClose, company, zoneName, onUp
                                             })
                                         }
                                         placeholder="Observación manual (opcional)..."
-                                        className="w-full bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                                        className="w-full bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1.5 text-[16px] sm:text-xs text-white placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
                                     />
                                 )}
                                 </>
@@ -1325,7 +1325,7 @@ export function ContinuousCameraModal({ isOpen, onClose, company, zoneName, onUp
                                 recordClassificationUsage(lockPickerCat, chosen, null);
                                 setIsLockPickerOpen(false);
                             }}
-                            className="w-full bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white"
+                            className="w-full bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1.5 text-[16px] sm:text-xs text-white"
                         >
                             <option value="">Elegir otro del catálogo...</option>
                             {(CATALOG_ITEMS[lockPickerCat] || []).map((opt) => (
@@ -1496,7 +1496,7 @@ export function ContinuousCameraModal({ isOpen, onClose, company, zoneName, onUp
                                         type: null
                                     });
                                 }}
-                                className="w-full bg-slate-800 border border-slate-700 rounded-lg px-2 py-1.5 text-xs text-white"
+                                className="w-full bg-slate-800 border border-slate-700 rounded-lg px-2 py-1.5 text-[16px] sm:text-xs text-white"
                             >
                                 <option value="">Selecciona del catálogo...</option>
                                 {(CATALOG_ITEMS[bulkCat] || []).map((opt) => (

@@ -254,7 +254,7 @@ export function ChecklistRow({ item, onUpdate, onDelete, onMovePhoto }) {
                             setEditName(e.target.value);
                             setEditType(null);
                         }}
-                        className="w-full bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-900 dark:text-white"
+                        className="w-full bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-2 text-[16px] sm:text-sm text-slate-900 dark:text-white"
                     >
                         {editCatalogOptions.map((opt) => (
                             <option key={opt.name} value={opt.name}>
