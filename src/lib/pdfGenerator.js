@@ -239,24 +239,15 @@ export const generateClientSidePDF = async (company, checklists, onProgress, qua
     };
 
     const addFooter = () => {
-        const footerY = PAGE_HEIGHT - 11;
-
-        // Marco sutil y elegante alrededor de la página (sin invadir márgenes de 15mm)
-        doc.setDrawColor(203, 213, 225); // Slate 300
-        doc.setLineWidth(0.35);
-        doc.roundedRect(8, 8, PAGE_WIDTH - 16, PAGE_HEIGHT - 16, 2.5, 2.5);
-
-        // Acento superior fino del color del reporte
-        doc.setFillColor(accentColor);
-        doc.rect(8, 8, PAGE_WIDTH - 16, 1.2, 'F');
+        const footerY = PAGE_HEIGHT - 10;
 
         // Línea separadora del pie de página
-        doc.setDrawColor(226, 232, 240); // Slate 200
-        doc.setLineWidth(0.4);
+        doc.setDrawColor(200, 200, 200);
+        doc.setLineWidth(0.5);
         doc.line(MARGIN, footerY - 5, PAGE_WIDTH - MARGIN, footerY - 5);
 
         doc.setFontSize(8);
-        doc.setTextColor(100, 116, 139); // Slate 500
+        doc.setTextColor(100, 100, 100);
         doc.setFont('helvetica', 'bold');
 
         // Izquierda: Nombre del establecimiento
@@ -617,10 +608,10 @@ export const generateClientSidePDF = async (company, checklists, onProgress, qua
     const totalPages = doc.internal.getNumberOfPages();
     if (totalPages > 1) {
         const contentTotal = totalPages - 1;
-        const footerY = PAGE_HEIGHT - 11;
+        const footerY = PAGE_HEIGHT - 10;
         for (let p = 2; p <= totalPages; p++) {
             doc.setPage(p);
-            doc.setFontSize(8.5);
+            doc.setFontSize(8);
             doc.setFont('helvetica', 'bold');
             doc.setTextColor(accentColor);
             doc.text(`PÁGINA ${p - 1} DE ${contentTotal}`, PAGE_WIDTH - MARGIN, footerY, { align: 'right' });
