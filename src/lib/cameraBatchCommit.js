@@ -174,7 +174,8 @@ export function mergeUploadedResultsIntoChecklists(existingChecklists, uploadedR
                 }
 
                 const existingCountInZone = nextChecklists.filter((i) => i.location === zoneName).length;
-                const itemName = `${prefix} ${existingCountInZone + 1}`;
+                const customTitleTrimmed = (det.customTitle || '').trim();
+                const itemName = customTitleTrimmed || `${prefix} ${existingCountInZone + 1}`;
 
                 nextChecklists.push({
                     id: crypto.randomUUID(),

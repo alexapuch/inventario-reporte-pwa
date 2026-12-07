@@ -136,17 +136,15 @@ export function ChecklistRow({ item, onUpdate, onDelete, onMovePhoto }) {
                         <Camera size={18} />
                     </Button>
 
-                    {item.location !== SPECIAL_ZONE_CHANGE && (
-                        <Button
-                            variant="ghost"
-                            size="sm"
-                            className={`row-action-btn p-3 h-10 w-10 md:h-8 md:w-8 md:p-1.5 ${isEditingItem ? 'text-blue-600 bg-blue-50' : ''}`}
-                            onClick={handleOpenEditItem}
-                            title="Editar elemento o estado"
-                        >
-                            <Pencil size={18} />
-                        </Button>
-                    )}
+                    <Button
+                        variant="ghost"
+                        size="sm"
+                        className={`row-action-btn p-3 h-10 w-10 md:h-8 md:w-8 md:p-1.5 ${isEditingItem ? 'text-blue-600 bg-blue-50' : ''}`}
+                        onClick={handleOpenEditItem}
+                        title="Editar elemento o título"
+                    >
+                        <Pencil size={18} />
+                    </Button>
 
                     <Button
                         variant="ghost"
@@ -226,6 +224,21 @@ export function ChecklistRow({ item, onUpdate, onDelete, onMovePhoto }) {
                         </div>
                     )}
 
+                    {item.location === SPECIAL_ZONE_CHANGE ? (
+                        <div>
+                            <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                                Título en el PDF
+                            </label>
+                            <input
+                                type="text"
+                                value={editName}
+                                onChange={(e) => setEditName(e.target.value)}
+                                placeholder="Ej. CAMBIO 1 o Tablero sin tapa"
+                                className="w-full bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-2 text-[16px] sm:text-sm text-slate-900 dark:text-white"
+                            />
+                        </div>
+                    ) : (
+                    <>
                     <div className="grid grid-cols-2 gap-2">
                         {DEFAULT_CATEGORIES.map((cat) => (
                             <button
@@ -314,6 +327,8 @@ export function ChecklistRow({ item, onUpdate, onDelete, onMovePhoto }) {
                             </button>
                         ))}
                     </div>
+                    </>
+                    )}
 
                     <div className="flex justify-end gap-2">
                         <Button size="sm" variant="ghost" onClick={() => setIsEditingItem(false)}>

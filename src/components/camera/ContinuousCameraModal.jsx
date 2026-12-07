@@ -28,6 +28,7 @@ const createEmptyDetection = (isObservation = false) => ({
     isObservation,
     categoryId: isObservation ? 'signage' : '',
     name: '',
+    customTitle: '',
     type: null,
     itemStatus: isObservation ? ITEM_STATUSES.BAD : ITEM_STATUSES.GOOD,
     notes: '',
@@ -721,7 +722,7 @@ export function ContinuousCameraModal({ isOpen, onClose, company, zoneName, onUp
                     <div className="flex-1 min-w-0">
                         <div className="flex items-center gap-1.5">
                             <span className="text-xs font-bold text-white truncate">
-                                #{displayNumber} · {firstDet?.isObservation ? (firstDet.notes || 'Observación') : (firstDet?.name ? formatClassificationLabel(firstDet) : 'Sin clasificar')}
+                                #{displayNumber} · {firstDet?.isObservation ? (firstDet.customTitle?.trim() || firstDet.notes || 'Observación') : (firstDet?.name ? formatClassificationLabel(firstDet) : 'Sin clasificar')}
                             </span>
                             {extraCount > 0 && (
                                 <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-blue-500/20 text-blue-300 shrink-0">
@@ -851,6 +852,17 @@ export function ContinuousCameraModal({ isOpen, onClose, company, zoneName, onUp
                             >
                                 {det.isObservation ? (
                                     <div className="space-y-2">
+                                        <input
+                                            type="text"
+                                            value={det.customTitle || ''}
+                                            onChange={(e) =>
+                                                handleDetectionChange(cap.captureId, det.id, {
+                                                    customTitle: e.target.value
+                                                })
+                                            }
+                                            placeholder="Título personalizado (opcional, ej. Tablero sin tapa)..."
+                                            className="w-full bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-2 text-[16px] sm:text-xs text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                                        />
                                         <textarea
                                             rows={2}
                                             value={det.notes || ''}
