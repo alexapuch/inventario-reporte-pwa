@@ -239,26 +239,29 @@ export const generateClientSidePDF = async (company, checklists, onProgress, qua
     };
 
     const addFooter = () => {
-        const footerY = PAGE_HEIGHT - 10;
+        const footerY = PAGE_HEIGHT - 11;
 
-        // Separator Line
-        doc.setDrawColor(200, 200, 200); // Light Gray
-        doc.setLineWidth(0.5);
-        // doc.setLineDash([], 0); // Ensure solid
+        // Marco sutil y elegante alrededor de la página (sin invadir márgenes de 15mm)
+        doc.setDrawColor(203, 213, 225); // Slate 300
+        doc.setLineWidth(0.35);
+        doc.roundedRect(8, 8, PAGE_WIDTH - 16, PAGE_HEIGHT - 16, 2.5, 2.5);
+
+        // Acento superior fino del color del reporte
+        doc.setFillColor(accentColor);
+        doc.rect(8, 8, PAGE_WIDTH - 16, 1.2, 'F');
+
+        // Línea separadora del pie de página
+        doc.setDrawColor(226, 232, 240); // Slate 200
+        doc.setLineWidth(0.4);
         doc.line(MARGIN, footerY - 5, PAGE_WIDTH - MARGIN, footerY - 5);
 
         doc.setFontSize(8);
-        doc.setTextColor(100, 100, 100); // Gray text
+        doc.setTextColor(100, 116, 139); // Slate 500
         doc.setFont('helvetica', 'bold');
 
-        // Left: Client Name
+        // Izquierda: Nombre del establecimiento
         const clientName = company.commercialName || company.name || 'EMPRESA';
         doc.text(clientName.toUpperCase(), MARGIN, footerY);
-
-        // Right: Provider Name
-        const providerName = 'SEPRISA SEGURIDAD';
-        doc.setTextColor(accentColor); // Optional: Make provider brand colored? Or stick to gray. Let's start with Color.
-        doc.text(providerName, PAGE_WIDTH - MARGIN, footerY, { align: 'right' });
     };
 
     const checkPageBreak = (heightNeeded) => {
@@ -570,8 +573,8 @@ export const generateClientSidePDF = async (company, checklists, onProgress, qua
                         if (base64) {
                             try {
                                 doc.addImage(base64, 'JPEG', xPos, currentY, rowW, rowH, undefined, 'FAST');
-                                doc.setDrawColor(226, 232, 240);
-                                doc.setLineWidth(0.1);
+                                doc.setDrawColor(203, 213, 225);
+                                doc.setLineWidth(0.35);
                                 doc.rect(xPos, currentY, rowW, rowH);
                             } catch (e) {
                                 console.warn("Image error", e);
@@ -608,6 +611,20 @@ export const generateClientSidePDF = async (company, checklists, onProgress, qua
     if (changeItems.length > 0) {
         onProgress("Generando sección: CAMBIOS A REALIZAR...");
         await renderZoneSection('CAMBIOS A REALIZAR', changeItems);
+    }
+
+    // Numeración de páginas en el pie (color del reporte, omitiendo portada)
+    const totalPages = doc.internal.getNumberOfPages();
+    if (totalPages > 1) {
+        const contentTotal = totalPages - 1;
+        const footerY = PAGE_HEIGHT - 11;
+        for (let p = 2; p <= totalPages; p++) {
+            doc.setPage(p);
+            doc.setFontSize(8.5);
+            doc.setFont('helvetica', 'bold');
+            doc.setTextColor(accentColor);
+            doc.text(`PÁGINA ${p - 1} DE ${contentTotal}`, PAGE_WIDTH - MARGIN, footerY, { align: 'right' });
+        }
     }
 
     onProgress("Finalizando PDF...");
