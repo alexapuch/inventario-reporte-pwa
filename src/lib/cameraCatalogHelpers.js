@@ -15,9 +15,12 @@ export function isCaptureComplete(capture) {
     if (!capture || !Array.isArray(capture.detections) || capture.detections.length === 0) {
         return false;
     }
-    return capture.detections.every(
-        (d) => Boolean(d.categoryId && d.name && d.itemStatus)
-    );
+    return capture.detections.every((d) => {
+        if (d.isObservation) {
+            return Boolean((d.notes || '').trim());
+        }
+        return Boolean(d.categoryId && d.name && d.itemStatus);
+    });
 }
 
 /**

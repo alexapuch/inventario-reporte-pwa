@@ -3,7 +3,7 @@ import { ref, uploadBytes, getDownloadURL, deleteObject } from 'firebase/storage
 import { compressImage } from './compressImage';
 import { savePendingUpload } from './offlineStorage';
 import { dataUrlToFile } from './cameraQueueStorage';
-import { ITEM_STATUSES } from '../data/constants';
+import { ITEM_STATUSES, SPECIAL_ZONE_CHANGE } from '../data/constants';
 
 // Registro en memoria de subidas en curso para evitar duplicar trabajo si se confirma antes de terminar
 const inFlightUploads = new Map();
@@ -148,6 +148,48 @@ export function mergeUploadedResultsIntoChecklists(existingChecklists, uploadedR
         const { validDetections, url } = res;
 
         for (const det of validDetections) {
+            // Modo Observación / CAMBIOS A REALIZAR: crea ítems secuenciales (CAMBIO 1, CAMBIO 2... o OBSERVACIÓN 1...)
+            if (det.isObservation) {
+                const isChangeZone = zoneName === SPECIAL_ZONE_CHANGE;
+                const prefix = isChangeZone ? 'CAMBIO' : 'OBSERVACIÓN';
+                const notesTrimmed = (det.notes || '').trim();
+
+                if (det.sameUnitAsPrevious) {
+                    const lastSameZoneIdx = [...nextChecklists]
+                        .reverse()
+                        .findIndex((i) => i.location === zoneName && i.name?.startsWith(prefix));
+                    if (lastSameZoneIdx !== -1) {
+                        const actualIdx = nextChecklists.length - 1 - lastSameZoneIdx;
+                        const target = nextChecklists[actualIdx];
+                        if (!target.photos.includes(url)) {
+                            target.photos.push(url);
+                        }
+                        if (notesTrimmed) {
+                            target.notes = target.notes
+                                ? `${target.notes}\n${notesTrimmed}`
+                                : notesTrimmed;
+                        }
+                        continue;
+                    }
+                }
+
+                const existingCountInZone = nextChecklists.filter((i) => i.location === zoneName).length;
+                const itemName = `${prefix} ${existingCountInZone + 1}`;
+
+                nextChecklists.push({
+                    id: crypto.randomUUID(),
+                    categoryId: 'signage',
+                    name: itemName,
+                    location: zoneName,
+                    type: null,
+                    count: 1,
+                    status: isChangeZone ? ITEM_STATUSES.BAD : ITEM_STATUSES.REGULAR,
+                    notes: notesTrimmed,
+                    photos: [url]
+                });
+                continue;
+            }
+
             const statusVal = det.itemStatus || ITEM_STATUSES.GOOD;
             const typeVal = det.type || null;
             const notesTrimmed = (det.notes || '').trim();
@@ -203,7 +245,9 @@ export async function commitCameraCaptures({
     onProgress
 }) {
     const validCaptures = captures.filter(
-        (c) => Array.isArray(c.detections) && c.detections.some((d) => d.categoryId && d.name)
+        (c) =>
+            Array.isArray(c.detections) &&
+            c.detections.some((d) => d.isObservation ? Boolean((d.notes || '').trim()) : Boolean(d.categoryId && d.name))
     );
 
     if (validCaptures.length === 0) {
@@ -218,10 +262,21 @@ export async function commitCameraCaptures({
     const uploadTasks = [];
 
     for (const capture of validCaptures) {
-        const validDetections = capture.detections.filter((d) => d.categoryId && d.name);
+        const validDetections = capture.detections.filter((d) =>
+            d.isObservation ? Boolean((d.notes || '').trim()) : Boolean(d.categoryId && d.name)
+        );
         if (validDetections.length === 0) continue;
 
         const firstDet = validDetections[0];
+        if (firstDet.isObservation) {
+            uploadTasks.push({
+                capture,
+                validDetections,
+                primaryItemId: crypto.randomUUID(),
+                primaryPhotoIndex: 0
+            });
+            continue;
+        }
         const statusVal = firstDet.itemStatus || ITEM_STATUSES.GOOD;
         const typeVal = firstDet.type || null;
 

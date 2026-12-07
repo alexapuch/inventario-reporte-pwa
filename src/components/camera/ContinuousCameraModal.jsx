@@ -3,7 +3,7 @@ import {
     X, Camera, Trash2, Check, AlertCircle, ImagePlus, Loader2,
     Layers, WifiOff, RotateCcw, ChevronDown, ChevronUp, MessageSquarePlus, Zap, CheckSquare, Square, RefreshCw
 } from 'lucide-react';
-import { DEFAULT_CATEGORIES, CATALOG_ITEMS, ITEM_STATUSES, STATUS_LABELS } from '../../data/constants';
+import { DEFAULT_CATEGORIES, CATALOG_ITEMS, ITEM_STATUSES, STATUS_LABELS, SPECIAL_ZONE_CHANGE } from '../../data/constants';
 import {
     blobToDataUrl,
     saveCameraCapture,
@@ -23,17 +23,21 @@ import {
     getQuickFrequentItems
 } from '../../lib/cameraCatalogHelpers';
 
-const createEmptyDetection = () => ({
+const createEmptyDetection = (isObservation = false) => ({
     id: crypto.randomUUID(),
-    categoryId: '',
+    isObservation,
+    categoryId: isObservation ? 'signage' : '',
     name: '',
     type: null,
-    itemStatus: ITEM_STATUSES.GOOD,
+    itemStatus: isObservation ? ITEM_STATUSES.BAD : ITEM_STATUSES.GOOD,
     notes: '',
     sameUnitAsPrevious: false
 });
 
 export function ContinuousCameraModal({ isOpen, onClose, company, zoneName, onUpdateCompany, onMergeChecklists }) {
+    const isObservationZone =
+        zoneName === SPECIAL_ZONE_CHANGE ||
+        (zoneName || '').toUpperCase().includes('OBSERVACION');
     const videoRef = useRef(null);
     const canvasRef = useRef(null);
     const thumbCanvasRef = useRef(null);
@@ -317,16 +321,18 @@ export function ContinuousCameraModal({ isOpen, onClose, company, zoneName, onUp
             async (blob) => {
                 if (!blob) return;
                 const dataUrl = await blobToDataUrl(blob);
-                const initialDetection = lockedPreset
-                    ? {
-                          ...createEmptyDetection(),
-                          categoryId: lockedPreset.categoryId,
-                          name: lockedPreset.name,
-                          type: lockedPreset.type || null,
-                          itemStatus: ITEM_STATUSES.GOOD,
-                          sameUnitAsPrevious: lockedSameUnit
-                      }
-                    : createEmptyDetection();
+                const initialDetection = isObservationZone
+                    ? createEmptyDetection(true)
+                    : lockedPreset
+                        ? {
+                              ...createEmptyDetection(false),
+                              categoryId: lockedPreset.categoryId,
+                              name: lockedPreset.name,
+                              type: lockedPreset.type || null,
+                              itemStatus: ITEM_STATUSES.GOOD,
+                              sameUnitAsPrevious: lockedSameUnit
+                          }
+                        : createEmptyDetection(false);
                 const record = {
                     captureId,
                     companyId: company.id,
@@ -357,16 +363,18 @@ export function ContinuousCameraModal({ isOpen, onClose, company, zoneName, onUp
             const capturedAt = Date.now();
             const captureSeq = ++captureSeqRef.current;
             const dataUrl = await blobToDataUrl(file);
-            const initialDetection = lockedPreset
-                ? {
-                      ...createEmptyDetection(),
-                      categoryId: lockedPreset.categoryId,
-                      name: lockedPreset.name,
-                      type: lockedPreset.type || null,
-                      itemStatus: ITEM_STATUSES.GOOD,
-                      sameUnitAsPrevious: lockedSameUnit
-                  }
-                : createEmptyDetection();
+            const initialDetection = isObservationZone
+                ? createEmptyDetection(true)
+                : lockedPreset
+                    ? {
+                          ...createEmptyDetection(false),
+                          categoryId: lockedPreset.categoryId,
+                          name: lockedPreset.name,
+                          type: lockedPreset.type || null,
+                          itemStatus: ITEM_STATUSES.GOOD,
+                          sameUnitAsPrevious: lockedSameUnit
+                      }
+                    : createEmptyDetection(false);
             const record = {
                 captureId: crypto.randomUUID(),
                 companyId: company.id,
@@ -707,7 +715,7 @@ export function ContinuousCameraModal({ isOpen, onClose, company, zoneName, onUp
                     <div className="flex-1 min-w-0">
                         <div className="flex items-center gap-1.5">
                             <span className="text-xs font-bold text-white truncate">
-                                #{displayNumber} · {firstDet?.name ? formatClassificationLabel(firstDet) : 'Sin clasificar'}
+                                #{displayNumber} · {firstDet?.isObservation ? (firstDet.notes || 'Observación') : (firstDet?.name ? formatClassificationLabel(firstDet) : 'Sin clasificar')}
                             </span>
                             {extraCount > 0 && (
                                 <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-blue-500/20 text-blue-300 shrink-0">
@@ -830,6 +838,35 @@ export function ContinuousCameraModal({ isOpen, onClose, company, zoneName, onUp
                                 key={det.id}
                                 className="p-2.5 rounded-lg bg-slate-900/90 border border-slate-700/80 space-y-2"
                             >
+                                {det.isObservation ? (
+                                    <div className="space-y-2">
+                                        <textarea
+                                            rows={2}
+                                            value={det.notes || ''}
+                                            onChange={(e) =>
+                                                handleDetectionChange(cap.captureId, det.id, {
+                                                    notes: e.target.value
+                                                })
+                                            }
+                                            placeholder="Escribe la observación que aparecerá en el PDF..."
+                                            className="w-full bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-2 text-xs text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                                        />
+                                        <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer">
+                                            <input
+                                                type="checkbox"
+                                                checked={!!det.sameUnitAsPrevious}
+                                                onChange={(e) =>
+                                                    handleDetectionChange(cap.captureId, det.id, {
+                                                        sameUnitAsPrevious: e.target.checked
+                                                    })
+                                                }
+                                                className="rounded border-slate-600 bg-slate-800 text-blue-600"
+                                            />
+                                            Misma observación anterior (agrupar foto)
+                                        </label>
+                                    </div>
+                                ) : (
+                                <>
                                 {cap.detections.length > 1 && (
                                     <div className="flex items-center justify-between text-[11px] text-slate-400">
                                         <span className="font-semibold">
@@ -1045,6 +1082,8 @@ export function ContinuousCameraModal({ isOpen, onClose, company, zoneName, onUp
                                         className="w-full bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
                                     />
                                 )}
+                                </>
+                                )}
                             </div>
                         );
                     })}
@@ -1167,7 +1206,8 @@ export function ContinuousCameraModal({ isOpen, onClose, company, zoneName, onUp
                 </div>
             </div>
 
-            {/* Barra compacta de Modo Captura Rápida (Fijar Elemento) */}
+            {/* Barra compacta de Modo Captura Rápida (oculta en zona de Observaciones / Cambios) */}
+            {!isObservationZone && (
             <div className="bg-slate-950 border-b border-slate-800 px-3 py-2 shrink-0">
                 <div className="flex items-center justify-between gap-2">
                     {lockedPreset ? (
@@ -1309,6 +1349,7 @@ export function ContinuousCameraModal({ isOpen, onClose, company, zoneName, onUp
                     </div>
                 )}
             </div>
+            )}
 
             {/* Barra de selección múltiple (Incremento 3) */}
             {captures.length > 0 && (
