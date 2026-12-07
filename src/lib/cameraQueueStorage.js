@@ -28,12 +28,27 @@ export function blobToDataUrl(blob) {
 }
 
 /**
- * Reconstruye un File JPEG a partir de un DataURL guardado en IndexedDB.
+ * Reconstruye un File JPEG a partir de un DataURL guardado en IndexedDB (decodificación directa sin fetch).
  */
 export async function dataUrlToFile(dataUrl, fileName = 'capture.jpg') {
-    const res = await fetch(dataUrl);
-    const blob = await res.blob();
-    return new File([blob], fileName, { type: blob.type || 'image/jpeg' });
+    const commaIdx = dataUrl.indexOf(',');
+    if (commaIdx === -1) {
+        const res = await fetch(dataUrl);
+        const blob = await res.blob();
+        return new File([blob], fileName, { type: blob.type || 'image/jpeg' });
+    }
+    const header = dataUrl.slice(0, commaIdx);
+    const base64 = dataUrl.slice(commaIdx + 1);
+    const mimeMatch = header.match(/data:([^;]+);/);
+    const mime = mimeMatch ? mimeMatch[1] : 'image/jpeg';
+
+    const binary = atob(base64);
+    const len = binary.length;
+    const bytes = new Uint8Array(len);
+    for (let i = 0; i < len; i++) {
+        bytes[i] = binary.charCodeAt(i);
+    }
+    return new File([bytes], fileName, { type: mime });
 }
 
 /**

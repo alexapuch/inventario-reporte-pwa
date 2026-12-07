@@ -11,7 +11,12 @@ import {
     removeCameraCapture,
     removeCameraCaptures
 } from '../../lib/cameraQueueStorage';
-import { commitCameraCaptures, mergeUploadedResultsIntoChecklists } from '../../lib/cameraBatchCommit';
+import {
+    commitCameraCaptures,
+    mergeUploadedResultsIntoChecklists,
+    preUploadCapture,
+    discardPreUploadedUrl
+} from '../../lib/cameraBatchCommit';
 import {
     formatClassificationLabel,
     isCaptureComplete,
@@ -229,6 +234,34 @@ export function ContinuousCameraModal({ isOpen, onClose, company, zoneName, onUp
         });
     }, []);
 
+    const recordAndPreUpload = useCallback(async (record) => {
+        await saveCameraCapture(record);
+        const nextList = sortNewestFirst([...capturesRef.current, record]);
+        capturesRef.current = nextList;
+        setCaptures(nextList);
+
+        // Pre-subir en segundo plano mientras el usuario sigue tomando/clasificando fotos
+        if (navigator.onLine) {
+            preUploadCapture(record)
+                .then((url) => {
+                    if (!url) return;
+                    const exists = capturesRef.current.some((c) => c.captureId === record.captureId);
+                    if (!exists) {
+                        discardPreUploadedUrl(url);
+                        return;
+                    }
+                    const updated = capturesRef.current.map((c) =>
+                        c.captureId === record.captureId ? { ...c, uploadedUrl: url } : c
+                    );
+                    capturesRef.current = updated;
+                    setCaptures(updated);
+                })
+                .catch(() => {
+                    // Si falla en segundo plano, se reintentará automáticamente al confirmar
+                });
+        }
+    }, [sortNewestFirst]);
+
     // Captura continua instantánea sin bloquear nuevos disparos
     const handleCaptureFrame = () => {
         const video = videoRef.current;
@@ -307,11 +340,10 @@ export function ContinuousCameraModal({ isOpen, onClose, company, zoneName, onUp
                     uploadedUrl: null,
                     detections: [initialDetection]
                 };
-                await saveCameraCapture(record);
-                setCaptures((prev) => sortNewestFirst([...prev, record]));
+                await recordAndPreUpload(record);
             },
             'image/jpeg',
-            0.78
+            0.75
         );
     };
 
@@ -346,8 +378,7 @@ export function ContinuousCameraModal({ isOpen, onClose, company, zoneName, onUp
                 uploadedUrl: null,
                 detections: [initialDetection]
             };
-            await saveCameraCapture(record);
-            setCaptures((prev) => sortNewestFirst([...prev, record]));
+            await recordAndPreUpload(record);
         }
     };
 
@@ -407,8 +438,14 @@ export function ContinuousCameraModal({ isOpen, onClose, company, zoneName, onUp
     };
 
     const handleDeleteCapture = async (captureId) => {
+        const target = capturesRef.current.find((c) => c.captureId === captureId);
+        if (target?.uploadedUrl) {
+            discardPreUploadedUrl(target.uploadedUrl);
+        }
         await removeCameraCapture(captureId);
-        setCaptures((prev) => prev.filter((c) => c.captureId !== captureId));
+        const nextList = capturesRef.current.filter((c) => c.captureId !== captureId);
+        capturesRef.current = nextList;
+        setCaptures(nextList);
         setExpandedIds((prev) => {
             const next = new Set(prev);
             next.delete(captureId);
@@ -505,8 +542,15 @@ export function ContinuousCameraModal({ isOpen, onClose, company, zoneName, onUp
             return;
         }
         const idsToDelete = Array.from(selectedIds);
+        capturesRef.current.forEach((c) => {
+            if (selectedIds.has(c.captureId) && c.uploadedUrl) {
+                discardPreUploadedUrl(c.uploadedUrl);
+            }
+        });
         await removeCameraCaptures(idsToDelete);
-        setCaptures((prev) => prev.filter((c) => !selectedIds.has(c.captureId)));
+        const nextList = capturesRef.current.filter((c) => !selectedIds.has(c.captureId));
+        capturesRef.current = nextList;
+        setCaptures(nextList);
         setSelectedIds(new Set());
         setConfirmBulkDelete(false);
         setIsSelectionMode(false);

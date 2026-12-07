@@ -1,9 +1,12 @@
 import { storage } from './firebase';
-import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
+import { ref, uploadBytes, getDownloadURL, deleteObject } from 'firebase/storage';
 import { compressImage } from './compressImage';
 import { savePendingUpload } from './offlineStorage';
-import { dataUrlToFile, saveCameraCapture } from './cameraQueueStorage';
+import { dataUrlToFile } from './cameraQueueStorage';
 import { ITEM_STATUSES } from '../data/constants';
+
+// Registro en memoria de subidas en curso para evitar duplicar trabajo si se confirma antes de terminar
+const inFlightUploads = new Map();
 
 /**
  * Ejecuta tareas asíncronas con un límite máximo de concurrencia.
@@ -34,64 +37,101 @@ function withTimeout(promise, ms, label) {
 }
 
 /**
- * Sube una captura (si no ha sido subida ya) y devuelve su URL o marcador PENDING_OFFLINE.
- * Respeta idempotencia: si capture.uploadedUrl ya existe, la reutiliza.
+ * Sube una captura a Firebase Storage (con deduplicación de promesas en vuelo).
+ */
+async function uploadToStorageOnly(capture, storagePath) {
+    if (capture.uploadedUrl) {
+        return capture.uploadedUrl;
+    }
+
+    if (inFlightUploads.has(capture.captureId)) {
+        return inFlightUploads.get(capture.captureId);
+    }
+
+    const promise = (async () => {
+        const rawFile = await dataUrlToFile(capture.dataUrl, `cam_${capture.captureId}.jpg`);
+        let fileToUpload = rawFile;
+
+        const alreadyOptimized =
+            capture.precompressed ||
+            (rawFile.type === 'image/jpeg' && rawFile.size <= 600 * 1024);
+
+        if (!alreadyOptimized) {
+            try {
+                fileToUpload = await withTimeout(
+                    compressImage(rawFile),
+                    12000,
+                    'compresión de imagen'
+                );
+            } catch (err) {
+                console.warn('[cameraBatchCommit] Error/timeout al comprimir, usando original:', err);
+            }
+        }
+
+        const storageRef = ref(storage, storagePath);
+        const snapshot = await withTimeout(
+            uploadBytes(storageRef, fileToUpload, {
+                contentType: fileToUpload.type || 'image/jpeg'
+            }),
+            25000,
+            'subida a Storage'
+        );
+        const downloadUrl = await withTimeout(
+            getDownloadURL(snapshot.ref),
+            10000,
+            'obtener URL'
+        );
+        return downloadUrl;
+    })();
+
+    inFlightUploads.set(capture.captureId, promise);
+    try {
+        return await promise;
+    } finally {
+        inFlightUploads.delete(capture.captureId);
+    }
+}
+
+/**
+ * Pre-sube silenciosamente una foto en segundo plano mientras el usuario sigue tomando o clasificando.
+ */
+export async function preUploadCapture(capture) {
+    if (!capture || capture.uploadedUrl || !navigator.onLine) {
+        return capture?.uploadedUrl || null;
+    }
+    const storagePath = `evidence/${capture.zoneName}/cam_${capture.captureId.slice(0, 8)}_${capture.createdAt}.jpeg`;
+    return uploadToStorageOnly(capture, storagePath);
+}
+
+/**
+ * Elimina silenciosamente de Storage una foto pre-subida si el usuario la descartó antes de confirmar.
+ */
+export function discardPreUploadedUrl(url) {
+    if (!url || typeof url !== 'string' || url.startsWith('PENDING_OFFLINE|')) return;
+    try {
+        const fileRef = ref(storage, url);
+        deleteObject(fileRef).catch(() => {});
+    } catch {}
+}
+
+/**
+ * Sube una captura (si no ha sido pre-subida ya) y devuelve su URL o marcador PENDING_OFFLINE.
  */
 async function uploadSingleCapture(capture, targetItemId, photoIndex) {
     if (capture.uploadedUrl) {
         return capture.uploadedUrl;
     }
 
-    const rawFile = await dataUrlToFile(capture.dataUrl, `cam_${capture.captureId}.jpg`);
-    let fileToUpload = rawFile;
-
-    // Evitar recomprimir en iOS Safari si la captura ya viene optimizada del canvas o pesa <= 600KB
-    const alreadyOptimized =
-        capture.precompressed ||
-        (rawFile.type === 'image/jpeg' && rawFile.size <= 600 * 1024);
-
-    if (!alreadyOptimized) {
-        try {
-            fileToUpload = await withTimeout(
-                compressImage(rawFile),
-                12000,
-                'compresión de imagen'
-            );
-        } catch (err) {
-            console.warn('[cameraBatchCommit] Error/timeout al comprimir, usando original:', err);
-        }
-    }
-
     if (!navigator.onLine) {
-        await savePendingUpload(targetItemId, photoIndex, capture.zoneName, fileToUpload);
-        const localUrl = URL.createObjectURL(fileToUpload);
+        const rawFile = await dataUrlToFile(capture.dataUrl, `cam_${capture.captureId}.jpg`);
+        await savePendingUpload(targetItemId, photoIndex, capture.zoneName, rawFile);
+        const localUrl = URL.createObjectURL(rawFile);
         return `PENDING_OFFLINE|${localUrl}`;
     }
 
     const timestamp = Date.now();
     const storagePath = `evidence/${capture.zoneName}/${targetItemId}/${photoIndex}_${timestamp}_${capture.captureId.slice(0, 8)}.jpeg`;
-    const storageRef = ref(storage, storagePath);
-    const snapshot = await withTimeout(
-        uploadBytes(storageRef, fileToUpload, {
-            contentType: fileToUpload.type || 'image/jpeg'
-        }),
-        25000,
-        'subida a Storage'
-    );
-    const downloadUrl = await withTimeout(
-        getDownloadURL(snapshot.ref),
-        10000,
-        'obtener URL'
-    );
-
-    // Guardar URL en IndexedDB para evitar duplicados si el usuario reintenta
-    await saveCameraCapture({
-        ...capture,
-        status: 'uploaded',
-        uploadedUrl: downloadUrl
-    });
-
-    return downloadUrl;
+    return uploadToStorageOnly(capture, storagePath);
 }
 
 /**
@@ -207,7 +247,7 @@ export async function commitCameraCaptures({
     }
 
     let completed = 0;
-    const uploadedResults = await runWithConcurrency(uploadTasks, 3, async (task) => {
+    const uploadedResults = await runWithConcurrency(uploadTasks, 5, async (task) => {
         const url = await uploadSingleCapture(
             task.capture,
             task.primaryItemId,
