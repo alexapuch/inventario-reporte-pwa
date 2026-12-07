@@ -579,20 +579,26 @@ export function ContinuousCameraModal({ isOpen, onClose, company, zoneName, onUp
         const completed = [];
         ordered.forEach((cap) => {
             const entry = { cap, displayNumber: numberById.get(cap.captureId) || 1 };
-            if (isCaptureComplete(cap)) {
-                completed.push(entry);
-            } else {
+            const complete = isCaptureComplete(cap);
+            // Mantener en la lista superior cualquier tarjeta pendiente o actualmente expandida/enfocada
+            // para evitar que React desmonte el textarea y cierre el teclado al escribir.
+            if (!complete || expandedIds.has(cap.captureId)) {
                 pending.push(entry);
+            } else {
+                completed.push(entry);
             }
         });
         return { pendingCaptures: pending, completedCaptures: completed };
-    }, [captures, sortNewestFirst]);
+    }, [captures, sortNewestFirst, expandedIds]);
 
-    const readyCount = completedCaptures.length;
-    const incompleteCount = pendingCaptures.length;
+    const readyCount = useMemo(
+        () => captures.filter((c) => isCaptureComplete(c)).length,
+        [captures]
+    );
+    const incompleteCount = captures.length - readyCount;
 
     const handleConfirmAll = async () => {
-        const readyList = completedCaptures.map((e) => e.cap);
+        const readyList = captures.filter((c) => isCaptureComplete(c));
         if (readyList.length === 0) {
             setCommitFeedback({
                 type: 'error',
@@ -761,6 +767,11 @@ export function ContinuousCameraModal({ isOpen, onClose, company, zoneName, onUp
         return (
             <div
                 key={cap.captureId}
+                onFocusCapture={() => {
+                    if (!expandedIds.has(cap.captureId)) {
+                        setExpandedIds((prev) => new Set(prev).add(cap.captureId));
+                    }
+                }}
                 className={`rounded-xl border p-3 bg-slate-800/95 space-y-2.5 ${
                     complete ? 'border-emerald-500/50' : 'border-amber-500/40'
                 }`}
