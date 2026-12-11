@@ -1,6 +1,12 @@
 import { initializeApp } from 'firebase/app';
 import { getAuth, connectAuthEmulator } from 'firebase/auth';
-import { getFirestore, initializeFirestore, connectFirestoreEmulator } from 'firebase/firestore';
+import {
+    getFirestore,
+    initializeFirestore,
+    connectFirestoreEmulator,
+    persistentLocalCache,
+    persistentMultipleTabManager
+} from 'firebase/firestore';
 import { getStorage, connectStorageEmulator } from 'firebase/storage';
 import { getFunctions, connectFunctionsEmulator } from 'firebase/functions';
 
@@ -72,7 +78,13 @@ export const db = isRemoteHttpsProxy
           host: `${window.location.hostname}:443`,
           ssl: true
       })
-    : getFirestore(app);
+    : APP_ENV === 'emulator'
+        ? getFirestore(app)
+        : initializeFirestore(app, {
+              localCache: persistentLocalCache({
+                  tabManager: persistentMultipleTabManager()
+              })
+          });
 export const storage = getStorage(app);
 export const functions = getFunctions(app);
 

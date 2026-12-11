@@ -90,6 +90,7 @@ export function ContinuousCameraModal({ isOpen, onClose, company, zoneName, onUp
 
     const [isCommitting, setIsCommitting] = useState(false);
     const [commitProgress, setCommitProgress] = useState({ done: 0, total: 0 });
+    const [offerOfflineSave, setOfferOfflineSave] = useState(false);
     const [isOnline, setIsOnline] = useState(
         typeof navigator !== 'undefined' ? navigator.onLine : true
     );
@@ -598,7 +599,7 @@ export function ContinuousCameraModal({ isOpen, onClose, company, zoneName, onUp
     );
     const incompleteCount = captures.length - readyCount;
 
-    const handleConfirmAll = async () => {
+    const handleConfirmAll = async (forceOffline = false) => {
         const readyList = captures.filter((c) => isCaptureComplete(c));
         if (readyList.length === 0) {
             setCommitFeedback({
@@ -608,7 +609,9 @@ export function ContinuousCameraModal({ isOpen, onClose, company, zoneName, onUp
             return;
         }
 
+        const useOfflineMode = forceOffline || !navigator.onLine;
         setCommitFeedback(null);
+        setOfferOfflineSave(false);
         setIsCommitting(true);
         setCommitProgress({ done: 0, total: readyList.length });
 
@@ -617,27 +620,32 @@ export function ContinuousCameraModal({ isOpen, onClose, company, zoneName, onUp
                 captures: readyList,
                 existingChecklists: company.checklists || [],
                 zoneName,
-                onProgress: (done, total) => setCommitProgress({ done, total })
+                onProgress: (done, total) => setCommitProgress({ done, total }),
+                forceOffline: useOfflineMode
             });
 
             if (committedCaptureIds.length === 0) {
-                throw new Error('No se pudo confirmar la subida de las fotografías.');
+                throw new Error('No se pudo confirmar el guardado de las fotografías.');
             }
 
-            if (onMergeChecklists && navigator.onLine) {
+            if (onMergeChecklists && !useOfflineMode) {
                 await Promise.race([
                     onMergeChecklists(company.id, (latestChecklists) =>
                         mergeUploadedResultsIntoChecklists(latestChecklists, uploadedResults, zoneName)
                     ),
                     new Promise((_, reject) =>
-                        setTimeout(() => reject(new Error('Tiempo agotado al guardar en Firestore. Tus fotos siguen seguras localmente; intenta de nuevo.')), 20000)
+                        setTimeout(() => reject(new Error('Sin respuesta de red al guardar en Firestore.')), 15000)
                     )
                 ]);
             } else {
-                await onUpdateCompany({
-                    ...company,
-                    checklists: updatedChecklists
-                });
+                // Con persistencia offline de Firestore, updateDoc se encola localmente sin bloquear la UI
+                await Promise.race([
+                    onUpdateCompany({
+                        ...company,
+                        checklists: updatedChecklists
+                    }),
+                    new Promise((resolve) => setTimeout(resolve, 1500))
+                ]);
             }
 
             await removeCameraCaptures(committedCaptureIds);
@@ -647,22 +655,25 @@ export function ContinuousCameraModal({ isOpen, onClose, company, zoneName, onUp
 
             setCommitFeedback({
                 type: 'success',
-                message: remaining.length === 0
-                    ? `✓ ${committedCaptureIds.length} foto(s) guardadas en el inventario.`
-                    : `✓ ${committedCaptureIds.length} foto(s) guardadas. Quedan ${remaining.length} pendientes por clasificar.`
+                message: useOfflineMode
+                    ? `✓ ${committedCaptureIds.length} foto(s) guardadas OFFLINE. Al salir con señal toca "Sincronizar".`
+                    : remaining.length === 0
+                        ? `✓ ${committedCaptureIds.length} foto(s) guardadas en el inventario.`
+                        : `✓ ${committedCaptureIds.length} foto(s) guardadas. Quedan ${remaining.length} pendientes por clasificar.`
             });
 
             if (remaining.length === 0) {
                 setTimeout(() => {
                     setCommitFeedback(null);
                     onClose();
-                }, 650);
+                }, useOfflineMode ? 1400 : 650);
             }
         } catch (err) {
             console.error('[ContinuousCameraModal] Error al incorporar capturas:', err);
+            setOfferOfflineSave(true);
             setCommitFeedback({
                 type: 'error',
-                message: `No se pudieron guardar: ${err.message}. Tus fotos siguen guardadas en el teléfono para reintentar.`
+                message: `Sin señal estable (${err.message}). Tus fotos siguen seguras; puedes reintentar o tocar "Guardar Offline".`
             });
         } finally {
             setIsCommitting(false);
@@ -1543,13 +1554,23 @@ export function ContinuousCameraModal({ isOpen, onClose, company, zoneName, onUp
             {/* Aviso explícito de éxito o error (sin alert bloqueante) */}
             {commitFeedback && (
                 <div
-                    className={`px-4 py-2 text-xs font-bold text-center shrink-0 ${
+                    className={`px-4 py-2 text-xs font-bold text-center shrink-0 space-y-1.5 ${
                         commitFeedback.type === 'success'
                             ? 'bg-emerald-600 text-white'
                             : 'bg-rose-600 text-white'
                     }`}
                 >
-                    {commitFeedback.message}
+                    <p>{commitFeedback.message}</p>
+                    {offerOfflineSave && (
+                        <button
+                            type="button"
+                            onClick={() => handleConfirmAll(true)}
+                            disabled={isCommitting}
+                            className="px-3 py-1 rounded-lg bg-white text-rose-700 text-xs font-extrabold shadow"
+                        >
+                            Guardar Offline ahora (sincronizar al salir)
+                        </button>
+                    )}
                 </div>
             )}
 
@@ -1568,7 +1589,7 @@ export function ContinuousCameraModal({ isOpen, onClose, company, zoneName, onUp
                 </button>
                 <button
                     type="button"
-                    onClick={handleConfirmAll}
+                    onClick={() => handleConfirmAll(false)}
                     disabled={isCommitting || readyCount === 0}
                     className="flex-1 py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold flex items-center justify-center gap-2 disabled:opacity-40 transition-colors"
                 >

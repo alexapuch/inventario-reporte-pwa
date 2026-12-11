@@ -117,12 +117,12 @@ export function discardPreUploadedUrl(url) {
 /**
  * Sube una captura (si no ha sido pre-subida ya) y devuelve su URL o marcador PENDING_OFFLINE.
  */
-async function uploadSingleCapture(capture, targetItemId, photoIndex) {
+async function uploadSingleCapture(capture, targetItemId, photoIndex, forceOffline = false) {
     if (capture.uploadedUrl) {
         return capture.uploadedUrl;
     }
 
-    if (!navigator.onLine) {
+    if (forceOffline || !navigator.onLine) {
         const rawFile = await dataUrlToFile(capture.dataUrl, `cam_${capture.captureId}.jpg`);
         await savePendingUpload(targetItemId, photoIndex, capture.zoneName, rawFile);
         const localUrl = URL.createObjectURL(rawFile);
@@ -243,7 +243,8 @@ export async function commitCameraCaptures({
     captures,
     existingChecklists,
     zoneName,
-    onProgress
+    onProgress,
+    forceOffline = false
 }) {
     const validCaptures = captures.filter(
         (c) =>
@@ -261,6 +262,8 @@ export async function commitCameraCaptures({
     }));
 
     const uploadTasks = [];
+    const pendingItemIdsByKey = new Map();
+    const pendingPhotoCountByItemId = new Map();
 
     for (const capture of validCaptures) {
         const validDetections = capture.detections.filter((d) =>
@@ -280,6 +283,7 @@ export async function commitCameraCaptures({
         }
         const statusVal = firstDet.itemStatus || ITEM_STATUSES.GOOD;
         const typeVal = firstDet.type || null;
+        const matchKey = `${zoneName}|${firstDet.name}|${statusVal}|${typeVal || ''}`;
 
         const primaryIdx = nextChecklists.findIndex(
             (i) =>
@@ -289,10 +293,22 @@ export async function commitCameraCaptures({
                 (i.type || null) === typeVal
         );
 
-        const primaryItemId =
-            primaryIdx !== -1 ? nextChecklists[primaryIdx].id : crypto.randomUUID();
-        const primaryPhotoIndex =
-            primaryIdx !== -1 ? nextChecklists[primaryIdx].photos.length : 0;
+        let primaryItemId;
+        let basePhotoCount;
+        if (primaryIdx !== -1) {
+            primaryItemId = nextChecklists[primaryIdx].id;
+            basePhotoCount = nextChecklists[primaryIdx].photos.length;
+        } else {
+            if (!pendingItemIdsByKey.has(matchKey)) {
+                pendingItemIdsByKey.set(matchKey, crypto.randomUUID());
+            }
+            primaryItemId = pendingItemIdsByKey.get(matchKey);
+            basePhotoCount = 0;
+        }
+
+        const extraOffset = pendingPhotoCountByItemId.get(primaryItemId) || 0;
+        const primaryPhotoIndex = basePhotoCount + extraOffset;
+        pendingPhotoCountByItemId.set(primaryItemId, extraOffset + 1);
 
         uploadTasks.push({
             capture,
@@ -307,7 +323,8 @@ export async function commitCameraCaptures({
         const url = await uploadSingleCapture(
             task.capture,
             task.primaryItemId,
-            task.primaryPhotoIndex
+            task.primaryPhotoIndex,
+            forceOffline
         );
         if (!url) {
             throw new Error(`No se obtuvo URL para la foto ${task.capture.captureId}`);
