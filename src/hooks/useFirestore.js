@@ -135,7 +135,7 @@ export function useFirestore() {
             throw new Error('Sesión no iniciada. Vuelve a iniciar sesión para guardar.');
         }
         const companyRef = doc(db, 'users', currentUser.uid, 'companies', companyId);
-        let mergedCount = 0;
+        let committedChecklists = null;
         await runTransaction(db, async (tx) => {
             const snap = await tx.get(companyRef);
             if (!snap.exists()) {
@@ -144,10 +144,18 @@ export function useFirestore() {
             const currentData = snap.data();
             const currentChecklists = Array.isArray(currentData.checklists) ? currentData.checklists : [];
             const nextChecklists = mergeFn(currentChecklists);
-            mergedCount = nextChecklists.length;
+            committedChecklists = nextChecklists;
             tx.update(companyRef, { checklists: nextChecklists });
         });
-        return mergedCount;
+
+        // Actualizar estado local inmediatamente sin esperar a que onSnapshot emita en Safari
+        if (committedChecklists !== null) {
+            setCompanies((prev) =>
+                prev.map((c) => (c.id === companyId ? { ...c, checklists: committedChecklists } : c))
+            );
+            return committedChecklists.length;
+        }
+        return 0;
     };
 
     return {

@@ -5,7 +5,7 @@ import {
     initializeFirestore,
     connectFirestoreEmulator,
     persistentLocalCache,
-    persistentMultipleTabManager
+    persistentSingleTabManager
 } from 'firebase/firestore';
 import { getStorage, connectStorageEmulator } from 'firebase/storage';
 import { getFunctions, connectFunctionsEmulator } from 'firebase/functions';
@@ -82,7 +82,7 @@ export const db = isRemoteHttpsProxy
         ? getFirestore(app)
         : initializeFirestore(app, {
               localCache: persistentLocalCache({
-                  tabManager: persistentMultipleTabManager()
+                  tabManager: persistentSingleTabManager({ forceOwnership: true })
               })
           });
 export const storage = getStorage(app);

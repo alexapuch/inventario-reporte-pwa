@@ -354,7 +354,7 @@ export function ChecklistView({ company, onUpdateCompany, onMergeChecklists, onV
         } else {
             newZones = [...finalizedZones, zone];
         }
-        onUpdateCompany({ ...company, finalizedZones: newZones });
+        onUpdateCompany({ id: company.id, finalizedZones: newZones });
     };
 
     // Calculate Available Zones based on Company Type
@@ -380,7 +380,7 @@ export function ChecklistView({ company, onUpdateCompany, onMergeChecklists, onV
         }
 
         const newCustomZones = [...customZones, normalizedName];
-        onUpdateCompany({ ...company, customZones: newCustomZones });
+        onUpdateCompany({ id: company.id, customZones: newCustomZones });
     };
 
     const handleDeleteZone = (e, zoneName) => {

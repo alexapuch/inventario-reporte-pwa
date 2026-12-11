@@ -1148,6 +1148,14 @@ export function ContinuousCameraModal({ isOpen, onClose, company, zoneName, onUp
                 </div>
 
                 <div className="flex items-center gap-2">
+                    {isOnline && captures.length > 0 && (
+                        <span
+                            className="px-2 py-1 rounded-full bg-emerald-900/50 border border-emerald-500/40 text-[10px] font-bold text-emerald-300"
+                            title="Fotos ya pre-subidas a la nube"
+                        >
+                            ☁️ {captures.filter((c) => c.uploadedUrl).length}/{captures.length}
+                        </span>
+                    )}
                     <span className="px-2.5 py-1 rounded-full bg-slate-800 text-xs font-bold text-slate-200">
                         {incompleteCount > 0
                             ? `${incompleteCount} pend. · ${readyCount} listas`
